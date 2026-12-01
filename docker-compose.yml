@@ -1,0 +1,13 @@
+# Production setup with Docker. Updates are by hand: `docker compose pull && docker compose up -d`.
+# On the Steam Machine (rootless Podman) use deploy/steam-machine/install.sh instead: it runs the
+# same image as a Podman Quadlet service and keeps it updated (Watchtower doesn't work there).
+services:
+  adventofhell:
+    image: ghcr.io/sauce-2/adventofhell:latest
+    env_file: .env
+    volumes:
+      - adventofhell-data:/data
+    restart: always
+
+volumes:
+  adventofhell-data:

@@ -1,0 +1,16 @@
+# Local testing: builds from source instead of pulling from GHCR.
+#   docker compose -f docker-compose.dev.yml up -d --build
+name: adventofhell-dev
+
+services:
+  adventofhell:
+    build: .
+    image: adventofhell-dev
+    container_name: adventofhell-dev
+    env_file: .env
+    volumes:
+      - data:/data
+
+volumes:
+  data:
+    name: adventofhell-dev-data
