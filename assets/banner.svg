@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1360 480">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#140405"/>
+      <stop offset="1" stop-color="#5c0f12"/>
+    </linearGradient>
+    <linearGradient id="fire" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#ffb020"/>
+      <stop offset=".6" stop-color="#ff5a1f"/>
+      <stop offset="1" stop-color="#c3121c" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="red" cx="38%" cy="34%" r="70%">
+      <stop offset="0" stop-color="#ff4b4b"/><stop offset=".55" stop-color="#c3121c"/><stop offset="1" stop-color="#5a060b"/>
+    </radialGradient>
+    <radialGradient id="green" cx="38%" cy="34%" r="70%">
+      <stop offset="0" stop-color="#3fbf6a"/><stop offset=".55" stop-color="#126b34"/><stop offset="1" stop-color="#06301a"/>
+    </radialGradient>
+    <radialGradient id="goldball" cx="38%" cy="34%" r="70%">
+      <stop offset="0" stop-color="#ffe38a"/><stop offset=".55" stop-color="#d9a21f"/><stop offset="1" stop-color="#6b4508"/>
+    </radialGradient>
+    <linearGradient id="text" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe38a"/><stop offset="1" stop-color="#ff5a1f"/>
+    </linearGradient>
+  </defs>
+  <rect width="1360" height="480" fill="url(#sky)"/>
+  <!-- strings and baubles -->
+  <g stroke="#d9a21f" stroke-width="2" opacity=".7">
+    <line x1="120" y1="0" x2="120" y2="70"/><line x1="300" y1="0" x2="300" y2="18"/>
+    <line x1="1060" y1="0" x2="1060" y2="18"/><line x1="1240" y1="0" x2="1240" y2="60"/>
+  </g>
+  <g transform="translate(120 132)">
+    <rect x="-14" y="-62" width="28" height="14" rx="3" fill="#d9a21f"/>
+    <circle r="50" fill="url(#red)"/>
+    <ellipse cx="-18" cy="-20" rx="15" ry="8" fill="#fff" opacity=".35" transform="rotate(-30 -18 -20)"/>
+  </g>
+  <g transform="translate(300 80)">
+    <rect x="-14" y="-62" width="28" height="14" rx="3" fill="#d9a21f"/>
+    <circle r="50" fill="url(#green)"/>
+    <ellipse cx="-18" cy="-20" rx="15" ry="8" fill="#fff" opacity=".35" transform="rotate(-30 -18 -20)"/>
+  </g>
+  <g transform="translate(1060 80)">
+    <rect x="-14" y="-62" width="28" height="14" rx="3" fill="#d9a21f"/>
+    <circle r="50" fill="url(#goldball)"/>
+    <ellipse cx="-18" cy="-20" rx="15" ry="8" fill="#fff" opacity=".35" transform="rotate(-30 -18 -20)"/>
+  </g>
+  <g transform="translate(1240 122)">
+    <rect x="-14" y="-62" width="28" height="14" rx="3" fill="#d9a21f"/>
+    <circle r="50" fill="url(#red)"/>
+    <ellipse cx="-18" cy="-20" rx="15" ry="8" fill="#fff" opacity=".35" transform="rotate(-30 -18 -20)"/>
+  </g>
+  <!-- snow and embers -->
+  <g fill="#fff" opacity=".8">
+    <circle cx="210" cy="60" r="4"/><circle cx="420" cy="40" r="3"/><circle cx="560" cy="110" r="2.5"/>
+    <circle cx="820" cy="50" r="4"/><circle cx="960" cy="90" r="3"/><circle cx="1160" cy="230" r="3"/>
+    <circle cx="40" cy="260" r="3"/><circle cx="1320" cy="300" r="2.5"/><circle cx="680" cy="30" r="2.5"/>
+  </g>
+  <g fill="#ffb020" opacity=".85">
+    <circle cx="470" cy="330" r="3"/><circle cx="900" cy="300" r="2.5"/><circle cx="1110" cy="340" r="3"/>
+    <circle cx="240" cy="320" r="2.5"/><circle cx="760" cy="350" r="2"/>
+  </g>
+  <!-- flames -->
+  <path fill="url(#fire)" d="M0 480 V400 C40 370 50 330 40 290 C90 330 100 370 96 400 C130 350 120 300 160 260 C180 320 190 360 180 400 C220 370 230 330 226 300 C270 340 270 380 262 410 C300 380 320 330 360 300 C360 350 350 390 340 420 C390 390 400 340 440 300 C450 350 440 390 430 420 C480 380 500 340 540 310 C540 360 530 400 520 420 C570 390 590 350 620 320 C630 360 620 400 610 420 C660 390 680 350 720 320 C720 360 710 400 700 420 C750 390 770 350 810 320 C810 360 800 400 790 420 C840 390 860 340 900 300 C910 350 900 390 890 420 C940 380 960 340 1000 310 C1000 360 990 400 980 420 C1030 390 1050 340 1090 300 C1090 350 1080 390 1070 420 C1120 380 1140 330 1180 300 C1200 350 1190 390 1180 410 C1220 370 1240 330 1280 290 C1300 340 1290 380 1270 400 C1300 380 1320 340 1360 320 V480 Z"/>
+  <!-- title -->
+  <g font-family="Impact, 'Arial Black', sans-serif" text-anchor="middle">
+    <text x="680" y="250" font-size="132" letter-spacing="6" fill="#140405" opacity=".6" transform="translate(6 6)">ADVENT OF HELL</text>
+    <text x="680" y="250" font-size="132" letter-spacing="6" fill="url(#text)" stroke="#140405" stroke-width="4" paint-order="stroke">ADVENT OF HELL</text>
+    <text x="680" y="310" font-size="34" letter-spacing="3" fill="#ffe9d6" opacity=".9" font-family="Georgia, serif" font-style="italic">a new stupid rule every day of December</text>
+  </g>
+</svg>
