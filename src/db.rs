@@ -1,0 +1,436 @@
+//! SQLite persistence. Snowflakes are stored as i64; times as fixed-width RFC3339 UTC text.
+
+use std::str::FromStr;
+
+use anyhow::Result;
+use chrono::{DateTime, Utc};
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
+
+use crate::punish::{Kind, Punishment};
+
+#[derive(Clone)]
+pub struct Db(pub SqlitePool);
+
+#[derive(Clone, Debug, Default, sqlx::FromRow)]
+pub struct GuildConfig {
+    pub participant_role_id: Option<i64>,
+    pub voice_channel_id: Option<i64>,
+    pub rules_channel_id: Option<i64>,
+    pub naughty_channel_id: Option<i64>,
+    pub grotto_channel_id: Option<i64>,
+    pub last_setup_hash: Option<String>,
+}
+
+/// What `/hell setup` changes; `None` leaves a setting as it is.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SetupChanges {
+    pub participant_role: Option<u64>,
+    pub voice_channel: Option<u64>,
+    pub rules_channel: Option<u64>,
+    pub naughty_channel: Option<u64>,
+    pub grotto_channel: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct PenaltyRow {
+    pub kind: String,
+    pub until: String,
+    /// The bot changed their voice state for it, and must undo that.
+    pub applied: bool,
+}
+
+impl PenaltyRow {
+    /// Still in force at `now`.
+    pub fn active(&self, now: DateTime<Utc>) -> bool {
+        parse_time(&self.until).is_some_and(|u| u > now)
+    }
+}
+
+/// Fixed-width UTC timestamp, so stored times compare correctly as strings.
+pub fn fmt_time(t: DateTime<Utc>) -> String {
+    t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+pub fn now() -> String {
+    fmt_time(Utc::now())
+}
+
+pub fn parse_time(s: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(s)
+        .ok()
+        .map(|t| t.with_timezone(&Utc))
+}
+
+impl Db {
+    pub async fn connect(url: &str) -> Result<Self> {
+        if let Some(path) = url.strip_prefix("sqlite://")
+            && let Some(dir) = std::path::Path::new(path).parent()
+            && !dir.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(dir)?;
+        }
+        let opts = SqliteConnectOptions::from_str(url)?.create_if_missing(true);
+        // Each in-memory connection is its own database, so keep just one.
+        let max = if url.contains(":memory:") { 1 } else { 5 };
+        let pool = SqlitePoolOptions::new()
+            .max_connections(max)
+            .connect_with(opts)
+            .await?;
+        sqlx::migrate!("./migrations").run(&pool).await?;
+        Ok(Self(pool))
+    }
+
+    // ---- guild config ----
+
+    pub async fn guild(&self, guild_id: u64) -> Result<GuildConfig> {
+        let row = sqlx::query_as::<_, GuildConfig>(
+            "SELECT participant_role_id, voice_channel_id, rules_channel_id, naughty_channel_id,
+                    grotto_channel_id, last_setup_hash
+             FROM guild_config WHERE guild_id = ?",
+        )
+        .bind(guild_id as i64)
+        .fetch_optional(&self.0)
+        .await?;
+        Ok(row.unwrap_or_default())
+    }
+
+    /// Every guild that has run `/hell setup`.
+    pub async fn guilds(&self) -> Result<Vec<i64>> {
+        let rows: Vec<(i64,)> = sqlx::query_as("SELECT guild_id FROM guild_config")
+            .fetch_all(&self.0)
+            .await?;
+        Ok(rows.into_iter().map(|(g,)| g).collect())
+    }
+
+    /// Guilds with a monitored voice channel set: `(guild_id, channel_id)`.
+    pub async fn voice_channels(&self) -> Result<Vec<(i64, i64)>> {
+        Ok(sqlx::query_as(
+            "SELECT guild_id, voice_channel_id FROM guild_config WHERE voice_channel_id IS NOT NULL",
+        )
+        .fetch_all(&self.0)
+        .await?)
+    }
+
+    /// Set what was given, leave the rest.
+    pub async fn apply_setup(&self, guild_id: u64, c: &SetupChanges) -> Result<()> {
+        let id = |v: Option<u64>| v.map(|v| v as i64);
+        sqlx::query(
+            "INSERT INTO guild_config (guild_id, participant_role_id, voice_channel_id,
+                 rules_channel_id, naughty_channel_id, grotto_channel_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT (guild_id) DO UPDATE SET
+                 participant_role_id = COALESCE(excluded.participant_role_id, participant_role_id),
+                 voice_channel_id = COALESCE(excluded.voice_channel_id, voice_channel_id),
+                 rules_channel_id = COALESCE(excluded.rules_channel_id, rules_channel_id),
+                 naughty_channel_id = COALESCE(excluded.naughty_channel_id, naughty_channel_id),
+                 grotto_channel_id = COALESCE(excluded.grotto_channel_id, grotto_channel_id)",
+        )
+        .bind(guild_id as i64)
+        .bind(id(c.participant_role))
+        .bind(id(c.voice_channel))
+        .bind(id(c.rules_channel))
+        .bind(id(c.naughty_channel))
+        .bind(id(c.grotto_channel))
+        .execute(&self.0)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn set_setup_hash(&self, guild_id: u64, hash: Option<&str>) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO guild_config (guild_id, last_setup_hash) VALUES (?1, ?2)
+             ON CONFLICT (guild_id) DO UPDATE SET last_setup_hash = excluded.last_setup_hash",
+        )
+        .bind(guild_id as i64)
+        .bind(hash)
+        .execute(&self.0)
+        .await?;
+        Ok(())
+    }
+
+    // ---- penalties ----
+
+    /// Start a penalty of `kind` until `until`, unless they already have one of that kind lasting
+    /// longer. Keeps an owed undo owed.
+    pub async fn start_penalty(
+        &self,
+        guild_id: u64,
+        user_id: u64,
+        kind: Kind,
+        until: DateTime<Utc>,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO penalties (guild_id, user_id, kind, until) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (guild_id, user_id, kind) DO UPDATE SET until = max(until, excluded.until)",
+        )
+        .bind(guild_id as i64)
+        .bind(user_id as i64)
+        .bind(kind.key())
+        .bind(fmt_time(until))
+        .execute(&self.0)
+        .await?;
+        Ok(())
+    }
+
+    /// All of someone's penalty rows: in force, or ended but still owed an undo.
+    pub async fn penalties(&self, guild_id: u64, user_id: u64) -> Result<Vec<PenaltyRow>> {
+        Ok(sqlx::query_as(
+            "SELECT kind, until, applied FROM penalties WHERE guild_id = ? AND user_id = ?",
+        )
+        .bind(guild_id as i64)
+        .bind(user_id as i64)
+        .fetch_all(&self.0)
+        .await?)
+    }
+
+    /// When `user_id`'s timeout ends, or `None` if they aren't timed out.
+    pub async fn timed_out(&self, guild_id: u64, user_id: u64) -> Result<Option<DateTime<Utc>>> {
+        let now = Utc::now();
+        Ok(self
+            .penalties(guild_id, user_id)
+            .await?
+            .into_iter()
+            .filter(|p| p.kind == Kind::Timeout.key() && p.active(now))
+            .find_map(|p| parse_time(&p.until)))
+    }
+
+    /// Mark someone's rows as applied (or not) to their voice state.
+    pub async fn set_applied(
+        &self,
+        guild_id: u64,
+        user_id: u64,
+        kinds: &[&str],
+        applied: bool,
+    ) -> Result<()> {
+        for kind in kinds {
+            sqlx::query(
+                "UPDATE penalties SET applied = ? WHERE guild_id = ? AND user_id = ? AND kind = ?",
+            )
+            .bind(applied)
+            .bind(guild_id as i64)
+            .bind(user_id as i64)
+            .bind(kind)
+            .execute(&self.0)
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Forget someone's ended penalties that aren't owed an undo.
+    pub async fn drop_ended(&self, guild_id: u64, user_id: u64) -> Result<()> {
+        sqlx::query(
+            "DELETE FROM penalties WHERE guild_id = ? AND user_id = ? AND until <= ? AND NOT applied",
+        )
+        .bind(guild_id as i64)
+        .bind(user_id as i64)
+        .bind(now())
+        .execute(&self.0)
+        .await?;
+        Ok(())
+    }
+
+    /// `(guild, user)` with a penalty that has ended and still needs dealing with.
+    pub async fn ended_penalties(&self, now: DateTime<Utc>) -> Result<Vec<(i64, i64)>> {
+        Ok(
+            sqlx::query_as("SELECT DISTINCT guild_id, user_id FROM penalties WHERE until <= ?")
+                .bind(fmt_time(now))
+                .fetch_all(&self.0)
+                .await?,
+        )
+    }
+
+    /// End all of someone's penalties now, leaving the undo to [`crate::punish::sync`]. Returns
+    /// whether any were in force.
+    pub async fn end_penalties(&self, guild_id: u64, user_id: u64) -> Result<bool> {
+        let n = sqlx::query(
+            "UPDATE penalties SET until = ?1 WHERE guild_id = ?2 AND user_id = ?3 AND until > ?1",
+        )
+        .bind(now())
+        .bind(guild_id as i64)
+        .bind(user_id as i64)
+        .execute(&self.0)
+        .await?
+        .rows_affected();
+        Ok(n > 0)
+    }
+
+    /// Penalties in force right now, in one guild.
+    pub async fn active_penalties(&self, guild_id: u64) -> Result<i64> {
+        let (n,): (i64,) =
+            sqlx::query_as("SELECT count(*) FROM penalties WHERE guild_id = ?1 AND until > ?2")
+                .bind(guild_id as i64)
+                .bind(now())
+                .fetch_one(&self.0)
+                .await?;
+        Ok(n)
+    }
+
+    // ---- punishments chosen by admins ----
+
+    pub async fn punishment(&self, guild_id: u64, rule_id: &str) -> Result<Option<Punishment>> {
+        let row: Option<(String, i64)> =
+            sqlx::query_as("SELECT kind, secs FROM punishments WHERE guild_id = ? AND rule_id = ?")
+                .bind(guild_id as i64)
+                .bind(rule_id)
+                .fetch_optional(&self.0)
+                .await?;
+        Ok(row.and_then(|(kind, secs)| {
+            Some(Punishment {
+                kind: Kind::from_key(&kind)?,
+                secs: secs.max(0) as u64,
+            })
+        }))
+    }
+
+    /// Choose a rule's punishment; `None` goes back to the one in its code.
+    pub async fn set_punishment(
+        &self,
+        guild_id: u64,
+        rule_id: &str,
+        p: Option<Punishment>,
+    ) -> Result<()> {
+        match p {
+            Some(p) => sqlx::query(
+                "INSERT INTO punishments (guild_id, rule_id, kind, secs) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (guild_id, rule_id) DO UPDATE SET kind = excluded.kind, secs = excluded.secs",
+            )
+            .bind(guild_id as i64)
+            .bind(rule_id)
+            .bind(p.kind.key())
+            .bind(p.secs as i64),
+            None => sqlx::query("DELETE FROM punishments WHERE guild_id = ? AND rule_id = ?")
+                .bind(guild_id as i64)
+                .bind(rule_id),
+        }
+        .execute(&self.0)
+        .await?;
+        Ok(())
+    }
+
+    // ---- rule announcements ----
+
+    /// Record that a rule was announced. Returns false if it already was.
+    pub async fn mark_announced(&self, guild_id: u64, rule_id: &str) -> Result<bool> {
+        let n =
+            sqlx::query("INSERT OR IGNORE INTO announced_rules (guild_id, rule_id) VALUES (?, ?)")
+                .bind(guild_id as i64)
+                .bind(rule_id)
+                .execute(&self.0)
+                .await?
+                .rows_affected();
+        Ok(n > 0)
+    }
+
+    pub async fn unmark_announced(&self, guild_id: u64, rule_id: &str) -> Result<()> {
+        sqlx::query("DELETE FROM announced_rules WHERE guild_id = ? AND rule_id = ?")
+            .bind(guild_id as i64)
+            .bind(rule_id)
+            .execute(&self.0)
+            .await?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Duration;
+
+    pub async fn db() -> Db {
+        Db::connect("sqlite::memory:").await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn setup_changes_only_what_was_given() {
+        let db = db().await;
+        assert!(db.guild(1).await.unwrap().participant_role_id.is_none());
+        let all = SetupChanges {
+            participant_role: Some(1),
+            voice_channel: Some(2),
+            rules_channel: Some(3),
+            naughty_channel: Some(4),
+            grotto_channel: Some(5),
+        };
+        db.apply_setup(1, &all).await.unwrap();
+        let only_voice = SetupChanges {
+            voice_channel: Some(9),
+            ..Default::default()
+        };
+        db.apply_setup(1, &only_voice).await.unwrap();
+        db.set_setup_hash(1, Some("x")).await.unwrap();
+        let g = db.guild(1).await.unwrap();
+        assert_eq!(
+            (
+                g.participant_role_id,
+                g.voice_channel_id,
+                g.rules_channel_id,
+                g.naughty_channel_id,
+                g.grotto_channel_id,
+                g.last_setup_hash.as_deref()
+            ),
+            (Some(1), Some(9), Some(3), Some(4), Some(5), Some("x"))
+        );
+        assert_eq!(db.guilds().await.unwrap(), vec![1]);
+    }
+
+    #[tokio::test]
+    async fn penalties_extend_end_and_drop() {
+        let db = db().await;
+        let soon = Utc::now() + Duration::seconds(10);
+        assert!(db.timed_out(1, 7).await.unwrap().is_none());
+
+        db.start_penalty(1, 7, Kind::Timeout, soon).await.unwrap();
+        db.start_penalty(1, 7, Kind::Mute, soon).await.unwrap();
+        assert!(db.timed_out(1, 7).await.unwrap().is_some());
+        assert_eq!(db.active_penalties(1).await.unwrap(), 2);
+        assert_eq!(db.active_penalties(2).await.unwrap(), 0);
+
+        // A shorter one doesn't cut it short.
+        db.start_penalty(1, 7, Kind::Timeout, Utc::now())
+            .await
+            .unwrap();
+        assert!(db.timed_out(1, 7).await.unwrap().is_some());
+
+        db.set_applied(1, 7, &["mute"], true).await.unwrap();
+        assert!(db.ended_penalties(Utc::now()).await.unwrap().is_empty());
+        assert!(db.end_penalties(1, 7).await.unwrap());
+        assert!(!db.end_penalties(1, 7).await.unwrap(), "already ended");
+        assert!(db.timed_out(1, 7).await.unwrap().is_none());
+        assert_eq!(
+            db.ended_penalties(Utc::now() + Duration::seconds(1))
+                .await
+                .unwrap(),
+            vec![(1, 7)]
+        );
+
+        db.drop_ended(1, 7).await.unwrap();
+        let left = db.penalties(1, 7).await.unwrap();
+        assert_eq!(left.len(), 1, "the applied mute is still owed an undo");
+        assert_eq!(left[0].kind, "mute");
+    }
+
+    #[tokio::test]
+    async fn punishments_are_chosen_and_reset() {
+        let db = db().await;
+        assert_eq!(db.punishment(1, "r").await.unwrap(), None);
+        let p = Punishment {
+            kind: Kind::Mute,
+            secs: 60,
+        };
+        db.set_punishment(1, "r", Some(p)).await.unwrap();
+        assert_eq!(db.punishment(1, "r").await.unwrap(), Some(p));
+        assert_eq!(db.punishment(2, "r").await.unwrap(), None);
+        db.set_punishment(1, "r", None).await.unwrap();
+        assert_eq!(db.punishment(1, "r").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn rules_are_announced_once() {
+        let db = db().await;
+        assert!(db.mark_announced(1, "r").await.unwrap());
+        assert!(!db.mark_announced(1, "r").await.unwrap());
+        assert!(db.mark_announced(2, "r").await.unwrap());
+        db.unmark_announced(1, "r").await.unwrap();
+        assert!(db.mark_announced(1, "r").await.unwrap());
+    }
+}
