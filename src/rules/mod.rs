@@ -283,9 +283,9 @@ async fn broken(
 }
 
 /// What the rules channel says on a rule's first day.
-fn announcement(rule: &Rule, p: Punishment) -> String {
+fn announcement(rule: &Rule) -> String {
     format!(
-        "📜 **Rule {}: {}**\n{}\nBreak it and you're {p}.",
+        "📜 **Rule {}: {}**\n{}",
         rule.number(),
         rule.name,
         rule.description
@@ -304,9 +304,8 @@ pub async fn announce(ctx: &serenity::Context, data: &Data) -> Result<()> {
             if !data.db.mark_announced(guild_id.get(), rule.id).await? {
                 continue;
             }
-            let p = punishment_for(data, guild_id, rule).await;
             let msg = serenity::CreateMessage::new()
-                .content(announcement(rule, p))
+                .content(announcement(rule))
                 .allowed_mentions(serenity::CreateAllowedMentions::new());
             if let Err(e) = ChannelId::new(ch as u64).send_message(ctx, msg).await {
                 tracing::warn!(%guild_id, rule = rule.id, "announcing failed: {e}");
@@ -381,8 +380,10 @@ mod tests {
             naughty_post(UserId::new(7), rule, "didn't.", p),
             "🎄 <@7> broke **Rule 1: Jingle all the way**: didn't.\n→ timed out for 1m."
         );
-        assert!(announcement(rule, p).starts_with("📜 **Rule 1: Jingle all the way**\nEvery"));
-        assert!(announcement(rule, p).ends_with("Break it and you're timed out for 1m."));
+        assert_eq!(
+            announcement(rule),
+            format!("📜 **Rule 1: Jingle all the way**\n{}", rule.description)
+        );
     }
 
     #[test]
