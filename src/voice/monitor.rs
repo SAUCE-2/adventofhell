@@ -1,4 +1,4 @@
-//! The monitored voice channel: the bot always sits in one VC per server, even when it's empty, and
+//! The monitored voice channel: the bot sits in one VC per server while anyone's in it, and
 //! listens. Discord sends each speaker's audio separately (by SSRC); the [`Segmenter`] cuts it into
 //! one segment per thing said, and each segment is transcribed by Whisper and logged, for the rules to check.
 //!
@@ -33,6 +33,8 @@ pub struct Heard {
 
 struct Listening {
     channel: Option<ChannelId>,
+    /// Connected to `channel`, so hearing it (joining takes a second or two).
+    connected: bool,
     ssrc_to_user: HashMap<u32, UserId>,
     segmenter: Segmenter<UserId>,
     /// The last join error logged, so the watchdog doesn't log the same one every 30 s.
@@ -43,6 +45,7 @@ impl Default for Listening {
     fn default() -> Self {
         Self {
             channel: None,
+            connected: false,
             ssrc_to_user: HashMap::new(),
             segmenter: Segmenter::new(Limits::default()),
             last_error: None,
@@ -76,6 +79,11 @@ impl Listening {
             self.channel = None;
         }
         dropped
+    }
+
+    /// The channel the bot can hear right now, if any.
+    fn hearing(&self) -> Option<ChannelId> {
+        self.channel.filter(|_| self.connected)
     }
 
     fn speaking(&mut self, ssrc: u32, user: UserId) {
@@ -147,6 +155,11 @@ impl VoiceMonitor {
         self.guild(guild_id).lock().unwrap().channel
     }
 
+    /// The channel the bot has connected to and can hear, if any.
+    pub fn hearing_in(&self, guild_id: GuildId) -> Option<ChannelId> {
+        self.guild(guild_id).lock().unwrap().hearing()
+    }
+
     /// Someone left (or moved out of) `channel`: what they were saying is finished.
     pub fn user_left(&self, guild_id: GuildId, user: UserId, channel: ChannelId) {
         let st = self.guild(guild_id);
@@ -179,21 +192,27 @@ impl VoiceMonitor {
     }
 }
 
-/// Make the bot sit in the guild's monitored channel (or leave VC if none is set).
+/// Make the bot sit in the guild's monitored channel while anyone's in it (or leave VC if nobody
+/// is, or none is set).
 pub async fn ensure(ctx: &serenity::Context, data: &Data, guild_id: GuildId) -> Result<()> {
     let lock = data.monitor.joins.entry(guild_id).or_default().clone();
     let _held = lock.lock().await;
     let manager = songbird::get(ctx)
         .await
         .ok_or_else(|| anyhow::anyhow!("songbird not registered"))?;
-    // Always there, even when it's empty: anyone joining is heard from their first word, which
-    // the rules about joining need.
+    // Not while it's empty: whoever joins first brings the bot in, and their time to speak
+    // starts once it can hear them (see `rules::on_join`).
     let want = data
         .db
         .guild(guild_id.get())
         .await?
         .voice_channel_id
-        .map(|c| ChannelId::new(c as u64));
+        .map(|c| ChannelId::new(c as u64))
+        .filter(|&c| {
+            ctx.cache
+                .guild(guild_id)
+                .is_some_and(|g| people_in(&g, c).next().is_some())
+        });
     let current = match manager.get(guild_id) {
         Some(call) => call
             .lock()
@@ -251,6 +270,7 @@ async fn join(
     let log = match manager.join(guild_id, channel).await {
         Ok(call) => {
             call.lock().await.mute(true).await.ok(); // it only listens
+            st.lock().unwrap().connected = true;
             tracing::info!(%guild_id, %channel, "monitoring voice");
             Log::new(kind::MONITOR_JOINED, json!({}))
         }
@@ -353,6 +373,15 @@ async fn on_heard(ctx: &serenity::Context, data: &Data, h: Heard) -> Result<()> 
     Ok(())
 }
 
+/// Everyone in `channel` but bots (this one included).
+fn people_in(g: &serenity::Guild, channel: ChannelId) -> impl Iterator<Item = UserId> + '_ {
+    g.voice_states
+        .values()
+        .filter(move |v| v.channel_id == Some(channel))
+        .filter(|v| !g.members.get(&v.user_id).is_some_and(|m| m.user.bot))
+        .map(|v| v.user_id)
+}
+
 #[derive(Clone)]
 struct Receiver {
     guild_id: GuildId,
@@ -427,6 +456,40 @@ mod tests {
             Step::Join(ChannelId::new(1)),
             "kicked"
         );
+    }
+
+    #[test]
+    fn bots_dont_count_as_people_in_a_channel() {
+        let mut g = serenity::Guild::default();
+        for (user, channel, bot) in [(1, 10, false), (2, 10, true), (3, 20, false)] {
+            let mut m = serenity::Member::default();
+            m.user.bot = bot;
+            g.members.insert(UserId::new(user), m);
+            let vs = serde_json::from_value(json!({
+                "user_id": user.to_string(), "channel_id": channel.to_string(), "session_id": "",
+                "deaf": false, "mute": false, "self_deaf": false, "self_mute": false,
+                "self_video": false, "suppress": false, "request_to_speak_timestamp": null,
+            }))
+            .unwrap();
+            g.voice_states.insert(UserId::new(user), vs);
+        }
+        let people = |c| people_in(&g, ChannelId::new(c)).collect::<Vec<_>>();
+        assert_eq!(people(10), [UserId::new(1)]);
+        assert_eq!(people(20), [UserId::new(3)]);
+        assert!(people(30).is_empty());
+    }
+
+    #[test]
+    fn hears_once_connected() {
+        let mut l = Listening::default();
+        l.joined(ChannelId::new(1));
+        assert_eq!(l.hearing(), None, "still connecting");
+        l.connected = true;
+        assert_eq!(l.hearing(), ch(1));
+        assert!(l.disconnected(Some(DisconnectReason::WsClosed(None))));
+        assert_eq!(l.hearing(), None, "dropped");
+        l.joined(ChannelId::new(1));
+        assert_eq!(l.hearing(), None, "rejoining");
     }
 
     #[test]

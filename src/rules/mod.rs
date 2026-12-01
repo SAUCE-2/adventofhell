@@ -131,7 +131,11 @@ pub fn on_join(
         };
         let (ctx, data) = (ctx.clone(), data.clone());
         tokio::spawn(async move {
-            let at = Utc::now();
+            let hears = || data.monitor.hearing_in(guild_id) == Some(channel);
+            let Some(at) = hearing_from(hears, CONNECT_LIMIT).await else {
+                tracing::warn!(%guild_id, %user, rule = rule.id, "not hearing the VC; not checked");
+                return;
+            };
             tokio::time::sleep(within + TRANSCRIBE_GRACE).await;
             let still_here = data.rules.joined.get(&(guild_id, user)).map(|j| *j) == Some(joined)
                 && in_channel(&ctx, guild_id, user) == Some(channel);
@@ -144,6 +148,24 @@ pub fn on_join(
             }
         });
     }
+}
+
+/// How long [`hearing_from`] waits for the bot to connect.
+const CONNECT_LIMIT: Duration = Duration::from_secs(15);
+
+/// When the bot `hears` the VC: now, or once it's connected if their joining an empty VC is what
+/// brought it in, so nobody's time to speak runs while the bot can't hear them. `None` if it
+/// doesn't within `limit`.
+async fn hearing_from(hears: impl Fn() -> bool, limit: Duration) -> Option<DateTime<Utc>> {
+    let deadline = Instant::now() + limit;
+    // shortcut: polls every 100 ms; fine for one task per join.
+    while !hears() {
+        if Instant::now() > deadline {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Some(Utc::now())
 }
 
 fn in_channel(ctx: &serenity::Context, guild_id: GuildId, user: UserId) -> Option<ChannelId> {
@@ -347,6 +369,32 @@ mod tests {
     use super::*;
     use crate::punish::Kind;
     use std::collections::HashSet;
+
+    #[tokio::test]
+    async fn the_time_to_speak_starts_once_the_bot_hears() {
+        let polls = std::sync::atomic::AtomicU32::new(0);
+        let start = Utc::now();
+        let connects_on_third_poll =
+            || polls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 2;
+        let at = hearing_from(connects_on_third_poll, Duration::from_secs(5)).await;
+        assert!(
+            at.unwrap() - start >= chrono::Duration::milliseconds(200),
+            "{at:?}"
+        );
+        let started = Instant::now();
+        assert_eq!(
+            hearing_from(|| false, Duration::from_millis(250)).await,
+            None
+        );
+        assert!(
+            started.elapsed() >= Duration::from_millis(250),
+            "waits out the limit"
+        );
+        assert!(
+            hearing_from(|| true, Duration::ZERO).await.is_some(),
+            "already hearing"
+        );
+    }
 
     #[test]
     fn rules_are_well_formed() {
