@@ -10,12 +10,12 @@
 use std::time::Duration;
 
 use anyhow::Result;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use poise::serenity_prelude::{self as serenity, EditMember, GuildId, Message, Reaction, UserId};
 use serde_json::json;
 
 use crate::app::Data;
-use crate::db::PenaltyRow;
+use crate::db::{PenaltyRow, fmt_time, parse_time};
 use crate::stats::{self, Log, kind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, poise::ChoiceParameter)]
@@ -197,6 +197,68 @@ pub async fn sync(
     data.db.drop_ended(g, u).await
 }
 
+/// Which of `(server mute, server deafen)` someone just lost (on in `old`, off in `new`) that the
+/// penalties in force still want (`want`). Nobody can lift their own server mute or deafen without
+/// moderator rights, so that's a moderator letting them off: a bypass.
+pub fn lifted(want: (bool, bool), old: (bool, bool), new: (bool, bool)) -> (bool, bool) {
+    (want.0 && old.0 && !new.0, want.1 && old.1 && !new.1)
+}
+
+/// A bypassed penalty's new end: what was left, twice over.
+pub fn doubled(until: DateTime<Utc>, now: DateTime<Utc>) -> DateTime<Utc> {
+    until + (until - now).max(chrono::Duration::zero())
+}
+
+/// Someone in VC went from `old` to `new` `(server mute, server deafen)`. If that lifted what a
+/// penalty in force wants, double every such penalty's time left and post it in the naughty list.
+/// [`sync`] puts the mute or deafen back.
+pub async fn on_lift(
+    ctx: &serenity::Context,
+    data: &Data,
+    guild_id: GuildId,
+    user: UserId,
+    old: (bool, bool),
+    new: (bool, bool),
+) -> Result<()> {
+    let (g, u) = (guild_id.get(), user.get());
+    let rows = data.db.penalties(g, u).await?;
+    let now = Utc::now();
+    let (mute, deafen) = lifted(wanted_voice(&rows, now), old, new);
+    if !(mute || deafen) {
+        return Ok(());
+    }
+    let mut until = serde_json::Map::new();
+    let mut back = now;
+    for r in rows.iter().filter(|r| r.active(now)) {
+        let (Some(k), Some(end)) = (Kind::from_key(&r.kind), parse_time(&r.until)) else {
+            continue;
+        };
+        let (m, d, _) = k.effects();
+        if !(mute && m || deafen && d) {
+            continue;
+        }
+        let end = doubled(end, now);
+        data.db.start_penalty(g, u, k, end).await?;
+        until.insert(k.key().into(), json!(fmt_time(end)));
+        back = back.max(end);
+    }
+    let log = Log::new(
+        kind::BYPASS,
+        json!({ "mute": mute, "deafen": deafen, "until": until }),
+    );
+    stats::record(data, guild_id, log.user(user)).await;
+    let what = match (mute, deafen) {
+        (true, true) => "server mute and deafen were",
+        (true, false) => "server mute was",
+        _ => "server deafen was",
+    };
+    let post = format!(
+        "🚨 <@{user}>'s {what} lifted mid-punishment, so it's doubled. Back <t:{}:R>.",
+        back.timestamp()
+    );
+    crate::rules::post_naughty(ctx, data, guild_id, user, post).await
+}
+
 /// Undo every ended penalty. Runs every second.
 pub async fn sweep(ctx: &serenity::Context, data: &Data) -> Result<()> {
     for (g, u) in data.db.ended_penalties(Utc::now()).await? {
@@ -331,6 +393,26 @@ mod tests {
         assert_eq!(wanted_voice(&[row("kick", 10)], now), (false, false));
         assert_eq!(Kind::Disconnect.effects(), (false, false, false));
         assert_eq!(Kind::Timeout.effects(), (true, true, true));
+    }
+
+    #[test]
+    fn lifting_a_wanted_mute_or_deafen_is_a_bypass() {
+        let (none, mute, deaf, both) = ((false, false), (true, false), (false, true), (true, true));
+        assert_eq!(lifted(both, both, mute), (false, true), "undeafened");
+        assert_eq!(lifted(both, both, none), (true, true));
+        assert_eq!(lifted(mute, both, mute), none, "the deafen wasn't ours");
+        assert_eq!(
+            lifted(none, mute, none),
+            none,
+            "ours ended: the bot lifting it"
+        );
+        assert_eq!(lifted(deaf, none, deaf), none, "the bot applying it");
+        assert_eq!(lifted(mute, mute, mute), none, "no change");
+
+        let now = Utc::now();
+        let s = chrono::Duration::seconds;
+        assert_eq!(doubled(now + s(60), now), now + s(120));
+        assert_eq!(doubled(now - s(5), now), now - s(5), "already over");
     }
 
     #[test]

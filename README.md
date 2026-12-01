@@ -18,6 +18,7 @@ to add one). Each is posted in the rules channel on its first day.
 | # | From | Rule | Default punishment |
 |---|---|---|---|
 | 1 | 1 Dec | Every time you join the VC, say "Jingle Bells" within 30 seconds | Disconnected from VC |
+| 2 | 2 Dec | Once a day, with 3+ participants in the VC, the bot plays Last Christmas and secretly picks one to sing the first chorus | Server-muted for 1m |
 
 ## Punishments
 
@@ -29,7 +30,8 @@ Every rule has a default punishment, and admins can choose another with `/punish
 - **Disconnect**: kicked out of VC.
 
 The bot enforces them itself rather than using Discord's timeout, so they work on everyone, the
-owner and admins included. Server-deafening the bot times you out for a minute.
+owner and admins included. Server-deafening the bot times you out for a minute. Lifting someone's
+punishment server mute or deafen doesn't work: the bot puts it back and doubles their time left.
 
 ## Channels
 
@@ -76,7 +78,8 @@ curl -fsSL https://raw.githubusercontent.com/SAUCE-2/adventofhell/main/deploy/st
 ```
 
 It runs the image from GHCR as a Podman Quadlet service, updated within 2 minutes of each merge to
-`main`. Elsewhere, `docker compose up -d` with a filled-in `.env` (see [`.env.example`](.env.example)).
+`main`. The karaoke rule's backing track isn't in the repo or image: copy it into the data volume
+with `podman cp last-christmas.mp3 adventofhell:/data/`. Without it there's no karaoke. Elsewhere, `docker compose up -d` with a filled-in `.env` (see [`.env.example`](.env.example)).
 
 Developing: `./dev.sh cargo test` builds and tests inside a toolchain image; `cargo test` works
 directly with cmake, clang and libopus installed.
