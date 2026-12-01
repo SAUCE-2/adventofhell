@@ -48,6 +48,12 @@ pub mod kind {
     /// The bot left voice: nobody else was in the monitored channel, or it was unset
     /// (server-wide): `{}`.
     pub const MONITOR_LEFT: &str = "monitor_left";
+    /// A karaoke round started, about the secretly picked singer: `{rule, crowd}` (`crowd`: the
+    /// participants it was picked from).
+    pub const KARAOKE: &str = "karaoke";
+    /// A server mute or deafen that a punishment wanted was lifted, so it was doubled:
+    /// `{mute, deafen, until}` (`mute`/`deafen`: which was lifted; `until`: kind → new end).
+    pub const BYPASS: &str = "bypass";
     /// The bot couldn't join the monitored voice channel (server-wide): `{error}`.
     pub const MONITOR_FAILED: &str = "monitor_failed";
 }
@@ -147,6 +153,39 @@ impl Db {
         .await?)
     }
 
+    /// Was anything of `kind` logged in the guild on `day`?
+    pub async fn logged_on(&self, guild_id: u64, kind: &str, day: NaiveDate) -> Result<bool> {
+        let (n,): (i64,) = sqlx::query_as(
+            "SELECT count(*) FROM activity_log WHERE guild_id = ? AND kind = ? AND day = ?",
+        )
+        .bind(guild_id as i64)
+        .bind(kind)
+        .bind(day.to_string())
+        .fetch_one(&self.0)
+        .await?;
+        Ok(n > 0)
+    }
+
+    /// Participants' finished sessions in voice channel `channel_id` that ended from `since` on,
+    /// as `(ended at, secs)`.
+    pub async fn vc_sessions(
+        &self,
+        guild_id: u64,
+        channel_id: u64,
+        since: &str,
+    ) -> Result<Vec<(String, i64)>> {
+        Ok(sqlx::query_as(
+            "SELECT at, json_extract(data, '$.secs') FROM activity_log
+             WHERE guild_id = ? AND channel_id = ? AND kind = 'vc_session' AND participant = 1
+                AND at >= ?",
+        )
+        .bind(guild_id as i64)
+        .bind(channel_id as i64)
+        .bind(since)
+        .fetch_all(&self.0)
+        .await?)
+    }
+
     /// Rule counts for `/status`, in one guild. Stats never cross guilds.
     pub async fn rule_stats(&self, guild_id: u64) -> Result<RuleStats> {
         let day_ago = db::fmt_time(chrono::Utc::now() - chrono::Duration::days(1));
@@ -220,6 +259,42 @@ mod tests {
         db.log_activity(1, &msg, d("2026-12-04")).await.unwrap();
         assert_eq!(db.logged_message_author(1, 555).await.unwrap(), Some(8));
         assert_eq!(db.logged_message_author(1, 556).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn karaoke_days_and_vc_sessions() {
+        let db = Db::connect("sqlite::memory:").await.unwrap();
+        let karaoke = Log::new(kind::KARAOKE, json!({}));
+        db.log_activity(1, &karaoke, d("2026-12-02")).await.unwrap();
+        assert!(
+            db.logged_on(1, kind::KARAOKE, d("2026-12-02"))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !db.logged_on(1, kind::KARAOKE, d("2026-12-03"))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !db.logged_on(2, kind::KARAOKE, d("2026-12-02"))
+                .await
+                .unwrap()
+        );
+
+        let session = |ch: u64, p: bool| {
+            Log::new(kind::VC_SESSION, json!({ "secs": 90 }))
+                .user(UserId::new(7))
+                .channel(ChannelId::new(ch))
+                .participant(Some(p))
+        };
+        for log in [session(5, true), session(6, true), session(5, false)] {
+            db.log_activity(1, &log, d("2026-12-02")).await.unwrap();
+        }
+        let got = db.vc_sessions(1, 5, "2000-01-01").await.unwrap();
+        assert_eq!(got.len(), 1, "only participants, in that channel");
+        assert_eq!(got[0].1, 90);
+        assert!(db.vc_sessions(1, 5, "2999-01-01").await.unwrap().is_empty());
     }
 
     #[tokio::test]

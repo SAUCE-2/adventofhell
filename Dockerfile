@@ -26,6 +26,7 @@ RUN cargo chef cook --release --features gpu --recipe-path recipe.json
 COPY Cargo.toml Cargo.lock ./
 COPY src src
 COPY migrations migrations
+COPY assets assets
 RUN cargo build --release --features gpu
 
 # Trixie rather than bookworm for a Mesa (25.x) whose RADV drives the Steam Machine's RDNA3 GPU well.
@@ -47,7 +48,8 @@ ADD --link --chmod=a+rX --checksum=sha256:394221709cd5ad1f40c46e6031ca61bce88931
 COPY --link --from=builder /app/target/release/adventofhell /usr/local/bin/adventofhell
 USER hell
 ENV DATABASE_URL=sqlite:///data/adventofhell.db \
-    WHISPER_MODEL=/models/ggml-large-v3-turbo-q5_0.bin
+    WHISPER_MODEL=/models/ggml-large-v3-turbo-q5_0.bin \
+    KARAOKE_TRACK=/data/last-christmas.mp3
 VOLUME /data
 CMD ["adventofhell"]
 # Shown by /status; .git is dockerignored, so CI passes the commit and its version in. Set last, and

@@ -2,6 +2,7 @@
 //! for what each [`Check`] needs, asks Jev, and punishes whoever breaks one, posting it in the
 //! naughty list channel.
 
+pub mod karaoke;
 pub mod list;
 
 use std::time::{Duration, Instant};
@@ -45,6 +46,12 @@ pub enum Check {
         within: Duration,
         /// What they have to say, as Jev and the naughty list are told it, e.g. `"Jingle Bells"`.
         what: &'static str,
+    },
+    /// Once a day, when enough participants are in the monitored VC, the bot plays a backing
+    /// track and secretly picks one of them, who has to sing `lyrics` over it. See [`karaoke`].
+    Karaoke {
+        /// What they have to sing, as Jev is told it.
+        lyrics: &'static str,
     },
 }
 
@@ -101,6 +108,8 @@ pub struct Watching {
     /// When each participant last joined the monitored VC, so a check for an earlier join is
     /// dropped when they've left and come back since.
     joined: DashMap<(GuildId, UserId), Instant>,
+    /// Today's karaoke round per guild: `(day, when)`, `None` once it's started or happened.
+    karaoke: DashMap<GuildId, (NaiveDate, Option<DateTime<Utc>>)>,
 }
 
 /// A participant joined the monitored VC (`channel`): start every check that's about joining.
@@ -117,7 +126,9 @@ pub fn on_join(
     let joined = Instant::now();
     data.rules.joined.insert((guild_id, user), joined);
     for rule in in_force(data.today()) {
-        let Check::SayOnJoin { within, what } = rule.check;
+        let Check::SayOnJoin { within, what } = rule.check else {
+            continue;
+        };
         let (ctx, data) = (ctx.clone(), data.clone());
         tokio::spawn(async move {
             let at = Utc::now();
@@ -273,13 +284,25 @@ async fn broken(
         }),
     );
     stats::record(data, guild_id, log.user(user)).await;
+    post_naughty(ctx, data, guild_id, user, naughty_post(user, rule, why, p)).await?;
+    punished
+}
+
+/// Post `content` in the naughty list channel, if one is set, pinging only `user`.
+pub async fn post_naughty(
+    ctx: &serenity::Context,
+    data: &Data,
+    guild_id: GuildId,
+    user: UserId,
+    content: String,
+) -> Result<()> {
     if let Some(ch) = data.db.guild(guild_id.get()).await?.naughty_channel_id {
         let post = serenity::CreateMessage::new()
-            .content(naughty_post(user, rule, why, p))
+            .content(content)
             .allowed_mentions(serenity::CreateAllowedMentions::new().users([user]));
         ChannelId::new(ch as u64).send_message(ctx, post).await?;
     }
-    punished
+    Ok(())
 }
 
 /// What the rules channel says on a rule's first day.

@@ -64,6 +64,13 @@ async fn on_voice(
     if new.member.as_ref().is_some_and(|m| m.user.bot) {
         return Ok(());
     }
+    if let Some(old) = old.filter(|o| o.channel_id.is_some() && new.channel_id.is_some()) {
+        let (was, now) = ((old.mute, old.deaf), (new.mute, new.deaf));
+        // Logged, not returned: the sync below must still put it back.
+        if let Err(e) = punish::on_lift(ctx, data, guild_id, new.user_id, was, now).await {
+            tracing::warn!(%guild_id, user = %new.user_id, "bypass handling failed: {e:#}");
+        }
+    }
     if new.channel_id.is_some() {
         // Also on mute/deafen toggles: an admin can't lift their own punishment.
         punish::sync(ctx, data, guild_id, new.user_id).await?;

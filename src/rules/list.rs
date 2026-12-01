@@ -10,18 +10,39 @@ use std::time::Duration;
 use super::{Check, Rule, day};
 use crate::punish::{Kind, Punishment};
 
-pub const RULES: &[Rule] = &[Rule {
-    id: "jingle-bells",
-    name: "Jingle all the way",
-    description: "Every time you join the VC, say **\"Jingle Bells\"** within 30 seconds.",
-    from: day(1),
-    until: None,
-    punishment: Punishment {
-        kind: Kind::Disconnect,
-        secs: 0,
+pub const RULES: &[Rule] = &[
+    Rule {
+        id: "jingle-bells",
+        name: "Jingle all the way",
+        description: "Every time you join the VC, say **\"Jingle Bells\"** within 30 seconds.",
+        from: day(1),
+        until: None,
+        punishment: Punishment {
+            kind: Kind::Disconnect,
+            secs: 0,
+        },
+        check: Check::SayOnJoin {
+            within: Duration::from_secs(30),
+            what: "\"Jingle Bells\"",
+        },
     },
-    check: Check::SayOnJoin {
-        within: Duration::from_secs(30),
-        what: "\"Jingle Bells\"",
+    Rule {
+        id: "last-christmas-karaoke",
+        name: "Last Christmas karaoke",
+        description: "Once a day, when at least 3 of you are in the VC, I'll play **Last Christmas** \
+                  and secretly pick one of you to sing it. Nobody knows who, so everybody sing \
+                  the first chorus:\n> Last Christmas, I gave you my heart\n> But the very next \
+                  day, you gave it away\n> This year, to save me from tears\n> I'll give it to \
+                  someone special",
+        from: day(2),
+        until: None,
+        punishment: Punishment {
+            kind: Kind::Mute,
+            secs: 60,
+        },
+        check: Check::Karaoke {
+            lyrics: "\"Last Christmas, I gave you my heart, but the very next day you gave it away. \
+                 This year, to save me from tears, I'll give it to someone special.\"",
+        },
     },
-}];
+];
