@@ -61,19 +61,25 @@ async fn on_voice(
         }
         return Ok(());
     }
-    if new.member.as_ref().is_some_and(|m| m.user.bot) || old_ch == new.channel_id {
-        return Ok(()); // bots, and mute/deafen/stream toggles
+    if new.member.as_ref().is_some_and(|m| m.user.bot) {
+        return Ok(());
+    }
+    if new.channel_id.is_some() {
+        // Also on mute/deafen toggles: an admin can't lift their own punishment.
+        punish::sync(ctx, data, guild_id, new.user_id).await?;
+    }
+    if old_ch == new.channel_id {
+        return Ok(()); // mute/deafen/stream toggles
     }
     if let Some(ch) = old_ch {
         data.monitor.user_left(guild_id, new.user_id, ch);
     }
-    // Someone came or went: the bot joins the monitored channel only while anyone's in it.
+    // Someone came or went: make sure the bot's still in the monitored channel.
     let (c, d) = (ctx.clone(), data.clone());
     tokio::spawn(async move { monitor::ensure(&c, &d, guild_id).await });
     let Some(joined) = new.channel_id else {
         return Ok(());
     };
-    punish::sync(ctx, data, guild_id, new.user_id).await?;
     let monitored = data
         .db
         .guild(guild_id.get())

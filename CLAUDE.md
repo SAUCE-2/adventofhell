@@ -53,7 +53,8 @@ variant and handle it in `src/rules/mod.rs`, with a test. Admins only choose pun
   or a **disconnect** from VC. Each rule has a default; admins can choose another with
   `/punishment set`. The bot enforces them itself, the same for everyone, owner and admins
   included. The ones that last are **penalties** in the code.
-- **Monitored channel**: the one voice channel the bot sits in and listens to.
+- **Monitored channel**: the one voice channel the bot always sits in (even when it's empty) and
+  listens to.
 - **Rules channel**: where each rule is posted on its first day.
 - **Naughty list**: the channel where every rule break and its punishment is posted.
 - **Grotto**: the channel for rules that need people to post things (none yet).
