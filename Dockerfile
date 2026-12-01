@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
-# Pinned rather than `latest-rust-1-trixie`: every new tag (each cargo-chef or Rust release, and each
-# rebuild of the Rust image) changes the base, which throws away the cached apt and dependency layers
-# below, so the next image recompiles whisper.cpp and every crate. Bump it on purpose.
-FROM lukemathwalker/cargo-chef:0.1.78-rust-1.100.0-trixie AS chef
+# Pinned rather than `1-trixie`: a Rust release or image rebuild invalidates the cached apt layer
+# and the persisted Cargo cache (keyed on the builder setup up to WORKDIR /app), so the next image
+# recompiles whisper.cpp and every crate. Bump it on purpose.
+FROM rust:1.100.0-trixie AS builder
 RUN apt-get update && apt-get install -y --no-install-recommends cmake clang libclang-dev pkg-config libopus-dev \
     libvulkan-dev glslc \
     && rm -rf /var/lib/apt/lists/*
@@ -12,22 +12,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends cmake clang lib
 # variables to whisper.cpp's CMake. scripts/check-portable.sh guards this in CI.
 ENV GGML_NATIVE=OFF
 WORKDIR /app
-
-FROM chef AS planner
-COPY . .
-RUN cargo chef prepare --recipe-path recipe.json
-
-FROM chef AS builder
-COPY --from=planner /app/recipe.json recipe.json
-# Dependencies (incl. whisper.cpp) are cached in this layer until Cargo.toml/lock change.
-RUN cargo chef cook --release --features gpu --recipe-path recipe.json
 # Only what the crate compiles in, so a change to the README, CI, scripts or deploy files doesn't
 # rebuild it.
 COPY Cargo.toml Cargo.lock ./
 COPY src src
 COPY migrations migrations
 COPY assets assets
-RUN cargo build --release --features gpu
+# Named BuildKit cache mounts persist Cargo's registry, git and target directories across builds
+# (and across GitHub Actions runs via scripts/docker-cargo-cache.sh + actions/cache), so a
+# Cargo.toml/Cargo.lock change only recompiles affected crates instead of rebuilding whisper.cpp and
+# every dependency from scratch. Copy the binary out of the mount into the layer, and drop the
+# final binary from the mount so it doesn't bloat the persisted cache.
+RUN --mount=type=cache,id=adventofhell-cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=adventofhell-cargo-git,target=/usr/local/cargo/git \
+    --mount=type=cache,id=adventofhell-cargo-target,target=/app/target \
+    cargo build --release --features gpu \
+    && cp /app/target/release/adventofhell /usr/local/bin/adventofhell \
+    && rm -f /app/target/release/adventofhell /app/target/release/adventofhell.d
 
 # Trixie rather than bookworm for a Mesa (25.x) whose RADV drives the Steam Machine's RDNA3 GPU well.
 FROM debian:trixie-slim
@@ -45,7 +46,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 ADD --link --chmod=a+rX --checksum=sha256:394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2 \
     https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin \
     /models/ggml-large-v3-turbo-q5_0.bin
-COPY --link --from=builder /app/target/release/adventofhell /usr/local/bin/adventofhell
+COPY --link --from=builder /usr/local/bin/adventofhell /usr/local/bin/adventofhell
 USER hell
 ENV DATABASE_URL=sqlite:///data/adventofhell.db \
     WHISPER_MODEL=/models/ggml-large-v3-turbo-q5_0.bin \
