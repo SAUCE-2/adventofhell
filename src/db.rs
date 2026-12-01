@@ -321,6 +321,15 @@ impl Db {
         Ok(n > 0)
     }
 
+    /// Forget which rules were announced, e.g. for a new rules channel.
+    pub async fn clear_announced(&self, guild_id: u64) -> Result<()> {
+        sqlx::query("DELETE FROM announced_rules WHERE guild_id = ?")
+            .bind(guild_id as i64)
+            .execute(&self.0)
+            .await?;
+        Ok(())
+    }
+
     pub async fn unmark_announced(&self, guild_id: u64, rule_id: &str) -> Result<()> {
         sqlx::query("DELETE FROM announced_rules WHERE guild_id = ? AND rule_id = ?")
             .bind(guild_id as i64)
@@ -432,5 +441,11 @@ mod tests {
         assert!(db.mark_announced(2, "r").await.unwrap());
         db.unmark_announced(1, "r").await.unwrap();
         assert!(db.mark_announced(1, "r").await.unwrap());
+        db.clear_announced(1).await.unwrap();
+        assert!(db.mark_announced(1, "r").await.unwrap(), "cleared");
+        assert!(
+            !db.mark_announced(2, "r").await.unwrap(),
+            "other guilds keep theirs"
+        );
     }
 }

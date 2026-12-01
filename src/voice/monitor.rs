@@ -1,4 +1,4 @@
-//! The monitored voice channel: the bot sits in one VC per server while anyone's in it, and
+//! The monitored voice channel: the bot always sits in one VC per server, even when it's empty, and
 //! listens. Discord sends each speaker's audio separately (by SSRC); the [`Segmenter`] cuts it into
 //! one segment per thing said, and each segment is transcribed by Whisper and logged, for the rules to check.
 //!
@@ -179,25 +179,21 @@ impl VoiceMonitor {
     }
 }
 
-/// Make the bot sit in the guild's monitored channel while anyone's in it (or leave VC if nobody
-/// is, or none is set).
+/// Make the bot sit in the guild's monitored channel (or leave VC if none is set).
 pub async fn ensure(ctx: &serenity::Context, data: &Data, guild_id: GuildId) -> Result<()> {
     let lock = data.monitor.joins.entry(guild_id).or_default().clone();
     let _held = lock.lock().await;
     let manager = songbird::get(ctx)
         .await
         .ok_or_else(|| anyhow::anyhow!("songbird not registered"))?;
+    // Always there, even when it's empty: anyone joining is heard from their first word, which
+    // the rules about joining need.
     let want = data
         .db
         .guild(guild_id.get())
         .await?
         .voice_channel_id
-        .map(|c| ChannelId::new(c as u64))
-        .filter(|&c| {
-            ctx.cache
-                .guild(guild_id)
-                .is_some_and(|g| people_in(&g, c).next().is_some())
-        });
+        .map(|c| ChannelId::new(c as u64));
     let current = match manager.get(guild_id) {
         Some(call) => call
             .lock()
@@ -357,15 +353,6 @@ async fn on_heard(ctx: &serenity::Context, data: &Data, h: Heard) -> Result<()> 
     Ok(())
 }
 
-/// Everyone in `channel` but bots (this one included).
-fn people_in(g: &serenity::Guild, channel: ChannelId) -> impl Iterator<Item = UserId> + '_ {
-    g.voice_states
-        .values()
-        .filter(move |v| v.channel_id == Some(channel))
-        .filter(|v| !g.members.get(&v.user_id).is_some_and(|m| m.user.bot))
-        .map(|v| v.user_id)
-}
-
 #[derive(Clone)]
 struct Receiver {
     guild_id: GuildId,
@@ -440,27 +427,6 @@ mod tests {
             Step::Join(ChannelId::new(1)),
             "kicked"
         );
-    }
-
-    #[test]
-    fn bots_dont_count_as_people_in_a_channel() {
-        let mut g = serenity::Guild::default();
-        for (user, channel, bot) in [(1, 10, false), (2, 10, true), (3, 20, false)] {
-            let mut m = serenity::Member::default();
-            m.user.bot = bot;
-            g.members.insert(UserId::new(user), m);
-            let vs = serde_json::from_value(json!({
-                "user_id": user.to_string(), "channel_id": channel.to_string(), "session_id": "",
-                "deaf": false, "mute": false, "self_deaf": false, "self_mute": false,
-                "self_video": false, "suppress": false, "request_to_speak_timestamp": null,
-            }))
-            .unwrap();
-            g.voice_states.insert(UserId::new(user), vs);
-        }
-        let people = |c| people_in(&g, ChannelId::new(c)).collect::<Vec<_>>();
-        assert_eq!(people(10), [UserId::new(1)]);
-        assert_eq!(people(20), [UserId::new(3)]);
-        assert!(people(30).is_empty());
     }
 
     #[test]

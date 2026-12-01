@@ -88,6 +88,12 @@ async fn setup(
             *slot = Some(make_channel(sctx, guild_id, name, read_only).await?.get());
         }
     }
+    if changes
+        .rules_channel
+        .is_some_and(|c| Some(c as i64) != gcfg.rules_channel_id)
+    {
+        data.db.clear_announced(guild_id.get()).await?; // post every rule again in the new one
+    }
     data.db.apply_setup(guild_id.get(), &changes).await?;
     monitor::ensure(sctx, data, guild_id).await?;
     rules::announce(sctx, data).await?;
