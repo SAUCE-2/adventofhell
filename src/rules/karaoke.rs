@@ -1,5 +1,5 @@
 //! [`Check::Karaoke`]: once a day, when at least [`MIN_CROWD`] participants are in the monitored
-//! VC, the bot warns them (a spoken clip), plays the backing track and judges one of them, picked
+//! VC, the bot announces it (a spoken clip), plays the backing track and judges one of them, picked
 //! in secret, on whether they sang the lyrics. Nobody knows who until it's over, so everyone sings.
 //!
 //! When: a minute of the day is picked at random from the times at least [`MIN_CROWD`]
@@ -37,8 +37,9 @@ const HISTORY_DAYS: i64 = 14;
 /// Minutes after midnight to pick from with no history: 5pm to 10pm.
 const USUAL: Range<u32> = 17 * 60..22 * 60;
 
-/// The spoken warning before the song, generated once with edge-tts (en-GB-RyanNeural).
-const WARNING: &[u8] = include_bytes!("../../assets/karaoke-warning.mp3");
+/// The spoken announcement before the song, "It's time for Last Christmas karaoke!", generated
+/// once with edge-tts (en-GB-RyanNeural).
+const ANNOUNCEMENT: &[u8] = include_bytes!("../../assets/karaoke-announcement.mp3");
 
 /// Start today's round in each guild once it's time and enough participants are in the VC. Runs
 /// every 30 seconds.
@@ -240,7 +241,7 @@ pub(super) fn random() -> u64 {
         .finish()
 }
 
-/// Warn, play the track and judge `singer`.
+/// Announce, play the track and judge `singer`.
 async fn round(
     ctx: &serenity::Context,
     data: &Data,
@@ -256,7 +257,7 @@ async fn round(
         .await
         .and_then(|m| m.get(guild_id))
         .context("not in voice")?;
-    play(&call, WARNING.into()).await?;
+    play(&call, ANNOUNCEMENT.into()).await?;
     let started = Utc::now();
     play(&call, File::new(track).into()).await?;
     tokio::time::sleep(TRANSCRIBE_GRACE).await;
@@ -381,10 +382,10 @@ mod tests {
     #[tokio::test]
     async fn songbird_can_decode_the_mp3s() {
         use songbird::input::codecs::{get_codec_registry, get_probe};
-        let input = Input::from(WARNING)
+        let input = Input::from(ANNOUNCEMENT)
             .make_playable_async(get_codec_registry(), get_probe())
             .await
-            .expect("the warning decodes");
+            .expect("the announcement decodes");
         assert!(input.is_playable());
     }
 
