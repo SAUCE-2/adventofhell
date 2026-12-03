@@ -910,17 +910,10 @@ async fn ask(
     }
     let answers = in_order(heard, asked + answer_within + TRANSCRIBE_GRACE);
     let (asks, answer) = (trivia.asks, trivia.answer);
-    let (post, winner) = match first_right(ctx, data, guild_id, rule, trivia, &answers).await {
+    let (post, winner) = match first_right(ctx, data, guild_id, trivia, &answers).await? {
         Some((winner, said)) => {
             let log = Log::new(kind::QUIZ_WON, json!({ "rule": rule.id, "said": said }));
             stats::record(data, guild_id, log.user(winner)).await;
-            let until = Instant::now() + pick_within;
-            let pick = Pick {
-                winner,
-                until,
-                rule,
-            };
-            data.rules.picks.insert(guild_id, pick);
             let p = punishment_for(data, guild_id, rule).await;
             let mins = fmt_secs(pick_within.as_secs());
             let post = format!(
@@ -938,6 +931,15 @@ async fn ask(
         .content(post)
         .allowed_mentions(serenity::CreateAllowedMentions::new().users(winner));
     grotto.send_message(ctx, post).await?;
+    if let Some(winner) = winner {
+        let until = Instant::now() + pick_within; // from when they're told
+        let pick = Pick {
+            winner,
+            until,
+            rule,
+        };
+        data.rules.picks.insert(guild_id, pick);
+    }
     Ok(())
 }
 
@@ -961,33 +963,27 @@ fn in_order(
     answers
 }
 
-/// The first of `answers` that Jev says is right, and who said it.
+/// The first of `answers` that Jev says is right, and who said it. Fails if Jev does, so a later
+/// answer never wins because an earlier one couldn't be judged.
 // shortcut: one Jev call per line until one's right; fine for a few people answering at once.
 async fn first_right(
     ctx: &serenity::Context,
     data: &Data,
     guild_id: GuildId,
-    rule: &Rule,
     trivia: &Trivia,
     answers: &[(String, UserId, String)],
-) -> Option<(UserId, String)> {
-    let jev = data.jev.as_ref()?;
+) -> Result<Option<(UserId, String)>> {
+    let jev = data.jev.as_ref().context("no Jev")?;
     for (_, user, said) in answers {
         let state = json!({ "speaker": display_name(ctx, guild_id, *user), "said": said });
-        let asked = jev.ask(state, [("right", question(trivia))], vec![]).await;
-        match asked.and_then(|a| a.noul("right")) {
-            Ok(score) if score >= KEPT_AT => return Some((*user, said.clone())),
-            Ok(_) => {}
-            Err(e) => {
-                let log = Log::new(
-                    kind::RULE_CHECK_FAILED,
-                    json!({ "rule": rule.id, "error": format!("{e:#}") }),
-                );
-                stats::record(data, guild_id, log.user(*user)).await;
-            }
+        let answer = jev
+            .ask(state, [("right", question(trivia))], vec![])
+            .await?;
+        if answer.noul("right")? >= KEPT_AT {
+            return Ok(Some((*user, said.clone())));
         }
     }
-    None
+    Ok(None)
 }
 
 /// The [`Check::Quiz`] question about one thing someone said.
@@ -1021,12 +1017,13 @@ pub async fn on_message(
     let Some(pick) = data.rules.picks.get(&guild_id).map(|p| *p) else {
         return Ok(());
     };
-    let pinged: Vec<UserId> = msg
+    let people: Vec<UserId> = msg
         .mentions
         .iter()
         .filter(|u| !u.bot)
         .map(|u| u.id)
         .collect();
+    let pinged = in_text_order(&msg.content, &people);
     let Some(target) = picked(&pick, msg.author.id, &pinged, Instant::now()) else {
         return Ok(());
     };
@@ -1056,12 +1053,36 @@ pub async fn on_message(
         }),
     );
     stats::record(data, guild_id, log.user(pick.winner)).await;
+    let content = match &punished {
+        Ok(()) => format!("🔇 <@{}> picked <@{target}>: {p}.", pick.winner),
+        Err(_) => format!(
+            "<@{}> picked <@{target}>, but I couldn't punish them.",
+            pick.winner
+        ),
+    };
     let reply = serenity::CreateMessage::new()
-        .content(format!("🔇 <@{}> picked <@{target}>: {p}.", pick.winner))
+        .content(content)
         .allowed_mentions(serenity::CreateAllowedMentions::new().users([target]))
         .reference_message(msg);
     msg.channel_id.send_message(ctx, reply).await?;
     punished
+}
+
+/// `people`, in the order `content` pings them (Discord's list of mentions has no order).
+fn in_text_order(content: &str, people: &[UserId]) -> Vec<UserId> {
+    let mut found = Vec::new();
+    for ping in content.split("<@").skip(1) {
+        let digits = ping.trim_start_matches('!').split('>').next().unwrap_or("");
+        let id = digits
+            .parse::<u64>()
+            .ok()
+            .filter(|&n| n != 0)
+            .map(UserId::new);
+        if let Some(id) = id.filter(|id| people.contains(id) && !found.contains(id)) {
+            found.push(id);
+        }
+    }
+    found
 }
 
 /// Who `author` picks by pinging `pinged` at `now`: the first of them, if they won and it's in
@@ -1119,6 +1140,15 @@ mod tests {
         let answers = in_order(heard, now + chrono::Duration::seconds(25));
         let who_said: Vec<_> = answers.iter().map(|(_, u, s)| (*u, s.as_str())).collect();
         assert_eq!(who_said, [(tinsel, "rudolph"), (holly, "cupid")]);
+    }
+
+    #[test]
+    fn pings_count_in_the_order_written() {
+        let (holly, tinsel) = (UserId::new(1), UserId::new(2));
+        let text = "sorry <@!1> but also <@2>, and <@&9> <@1>";
+        assert_eq!(in_text_order(text, &[tinsel, holly]), [holly, tinsel]);
+        assert_eq!(in_text_order(text, &[tinsel]), [tinsel], "only people");
+        assert!(in_text_order("<@0> <@x>", &[holly]).is_empty());
     }
 
     #[test]
