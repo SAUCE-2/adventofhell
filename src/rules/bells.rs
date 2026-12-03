@@ -5,15 +5,14 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
-use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
-use poise::serenity_prelude::{self as serenity, ChannelId, GuildId, UserId};
+use poise::serenity_prelude::{self as serenity, GuildId, UserId};
 use serde_json::json;
 use songbird::input::File;
 
-use super::karaoke::{free_crowd, play, random};
-use super::{Check, Rule, broken, in_force};
+use super::karaoke::play;
+use super::{Check, Rule, broken, due_crowd, in_force, spawn_round};
 use crate::app::Data;
 use crate::stats::{self, Log, kind};
 use crate::voice::segmenter::Limits;
@@ -38,51 +37,20 @@ pub async fn tick(ctx: &serenity::Context, data: &Data) -> Result<()> {
     Ok(())
 }
 
-fn next_ring() -> Instant {
-    let mins = GAP_MINS.start + random() % (GAP_MINS.end - GAP_MINS.start);
-    Instant::now() + Duration::from_secs(mins * 60)
-}
-
 async fn maybe_ring(
     ctx: &serenity::Context,
     data: &Data,
     guild_id: GuildId,
     rule: &'static Rule,
 ) -> Result<()> {
-    let config = data.db.guild(guild_id.get()).await?;
-    let Some(channel) = config.voice_channel_id.map(|c| ChannelId::new(c as u64)) else {
+    let Some((channel, crowd)) = due_crowd(ctx, data, guild_id, rule, GAP_MINS).await? else {
         return Ok(());
     };
-    let due = *data.rules.bells.entry(guild_id).or_insert_with(next_ring);
-    if Instant::now() < due || data.monitor.hearing_in(guild_id) != Some(channel) {
-        return Ok(()); // not yet, or can't hear anyone break it
-    }
-    let sound = rule.sound(&data.cfg.sounds_dir);
-    if !sound.is_file() {
-        tracing::warn!(%guild_id, "no sleigh bells at {}; not ringing", sound.display());
-        data.rules.bells.insert(guild_id, next_ring()); // so it warns once a gap, not every tick
-        return Ok(());
-    }
-    let crowd = free_crowd(ctx, data, guild_id, channel, config.participant_role_id).await?;
-    if crowd.is_empty() || !data.rules.playing.insert(guild_id) {
-        return Ok(()); // rings once someone's there and karaoke's over
-    }
-    data.rules.bells.insert(guild_id, next_ring());
     let log = Log::new(kind::BELLS, json!({ "rule": rule.id, "crowd": crowd }));
     stats::record(data, guild_id, log.channel(channel)).await;
-    let (ctx, data) = (ctx.clone(), data.clone());
-    tokio::spawn(async move {
-        let result = ring(&ctx, &data, guild_id, &crowd, rule).await;
-        data.rules.playing.remove(&guild_id);
-        if let Err(e) = result {
-            tracing::warn!(%guild_id, "sleigh bells failed: {e:#}");
-            let log = Log::new(
-                kind::RULE_CHECK_FAILED,
-                json!({ "rule": rule.id, "error": format!("{e:#}") }),
-            );
-            stats::record(&data, guild_id, log.channel(channel)).await;
-        }
-    });
+    let (c, d) = (ctx.clone(), data.clone());
+    let round = async move { ring(&c, &d, guild_id, &crowd, rule).await };
+    spawn_round(data, guild_id, channel, rule, round);
     Ok(())
 }
 
@@ -102,7 +70,9 @@ async fn ring(
         .await
         .and_then(|m| m.get(guild_id))
         .context("not in voice")?;
-    play(&call, File::new(rule.sound(&data.cfg.sounds_dir)).into()).await?;
+    let sound = rule.sound(&data.cfg.sounds_dir);
+    anyhow::ensure!(sound.is_file(), "no sleigh bells at {}", sound.display());
+    play(&call, File::new(sound).into()).await?;
     tokio::time::sleep(grace).await;
     let before = data.monitor.loud_ticks(guild_id);
     tokio::time::sleep(quiet_for).await;
@@ -153,14 +123,5 @@ mod tests {
             !made_a_sound(&before, &before, UserId::new(4)),
             "never heard"
         );
-    }
-
-    #[test]
-    fn rings_again_within_the_gap() {
-        for _ in 0..50 {
-            let wait = next_ring() - Instant::now();
-            assert!(wait <= Duration::from_secs(GAP_MINS.end * 60));
-            assert!(wait >= Duration::from_secs(GAP_MINS.start * 60 - 1));
-        }
     }
 }

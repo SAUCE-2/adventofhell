@@ -20,6 +20,7 @@ to add one). Each is posted in the rules channel on its first day.
 | 1 | 1 Dec | Every time you join the VC, say "Jingle Bells" within 30 seconds | Disconnected from VC |
 | 2 | 2 Dec | Once a day, with 3+ participants in the VC, the bot plays Last Christmas and secretly picks one to sing the first chorus | Server-muted for 1m |
 | 3 | 3 Dec | Every 15–60 minutes the bot rings sleigh bells in the VC; after they stop, 5 seconds to finish talking, then everyone there stays silent for 10 seconds | Timed out for 10s |
+| 4 | 4 Dec | Every 45–120 minutes Santa asks a Christmas trivia question in the VC; everyone there has 20 seconds to answer it right out loud | Timed out for 10s |
 
 ## Punishments
 
@@ -80,8 +81,10 @@ curl -fsSL https://raw.githubusercontent.com/SAUCE-2/adventofhell/main/deploy/st
 
 It runs the image from GHCR as a Podman Quadlet service, updated within 2 minutes of each merge to
 `main`. The rules' sounds aren't in the repo or image: each is `sounds/<rule number>.mp3` in the
-data volume (`2.mp3` the karaoke backing track, `3.mp3` the sleigh bells), copied in with e.g.
-`podman cp 3.mp3 adventofhell:/data/sounds/`. A rule whose sound is missing doesn't play. Elsewhere, `docker compose up -d` with a filled-in `.env` (see [`.env.example`](.env.example)).
+data volume (`2.mp3` the karaoke backing track, `3.mp3` the sleigh bells, `4.mp3` Santa's intro before each question), copied in with e.g.
+`podman cp 3.mp3 adventofhell:/data/sounds/`. A rule whose sound is missing doesn't play, except
+Santa's quiz, which falls back to its own spoken intro. The quiz questions are spoken by
+[`scripts/quiz-voices.sh`](scripts/quiz-voices.sh) into `assets/quiz/`. Elsewhere, `docker compose up -d` with a filled-in `.env` (see [`.env.example`](.env.example)).
 
 Developing: `./dev.sh cargo test` builds and tests inside a toolchain image; `cargo test` works
 directly with cmake, clang and libopus installed.
