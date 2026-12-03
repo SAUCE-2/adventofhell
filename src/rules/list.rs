@@ -48,7 +48,9 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "silent-night",
         name: "Silent night",
-        description: "Every so often I'll ring **sleigh bells** in the VC. When they stop,                   everyone in the VC stays completely silent for **10 seconds**. Not a word, not                   a cough.",
+        description: "Every so often I'll ring **sleigh bells** in the VC. When they stop, \
+                  everyone in the VC stays completely silent for **10 seconds**. Not a word, not \
+                  a cough.",
         from: day(3),
         until: None,
         punishment: Punishment {

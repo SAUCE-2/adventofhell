@@ -418,6 +418,11 @@ mod tests {
                 r.id
             );
             assert!(r.description.len() < 1500, "{} is too long to post", r.id);
+            assert!(
+                !r.description.contains("  "),
+                "{} has a run of spaces",
+                r.id
+            );
         }
     }
 
