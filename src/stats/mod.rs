@@ -53,9 +53,13 @@ pub mod kind {
     pub const KARAOKE: &str = "karaoke";
     /// The sleigh bells rang: `{rule, crowd}` (`crowd`: the participants who had to stay silent).
     pub const BELLS: &str = "bells";
-    /// Santa asked a quiz question: `{rule, crowd, asks}` (`crowd`: the participants who had to
+    /// Santa asked a quiz question: `{rule, crowd, asks}` (`crowd`: the participants who could
     /// answer it).
     pub const QUIZ: &str = "quiz";
+    /// Someone answered Santa's quiz right first: `{rule, said}`.
+    pub const QUIZ_WON: &str = "quiz_won";
+    /// A quiz winner picked someone to punish: `{rule, picked, punishment, secs, punish_error}`.
+    pub const QUIZ_PICK: &str = "quiz_pick";
     /// A server mute or deafen that a punishment wanted was lifted, so it was doubled:
     /// `{mute, deafen, until}` (`mute`/`deafen`: which was lifted; `until`: kind → new end).
     pub const BYPASS: &str = "bypass";
