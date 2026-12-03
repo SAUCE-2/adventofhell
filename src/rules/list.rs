@@ -210,19 +210,27 @@ pub const RULES: &[Rule] = &[
     },
 ];
 
-/// A message's text without its mentions, custom emoji and links: `<...>` spans and words starting
-/// `http://` or `https://`.
+/// A message's text without its mentions, custom emoji and links: `<...>` spans with no space in
+/// them, and words starting `http://` or `https://`. A `<` that isn't one stays text.
 fn plain_text(message: &str) -> String {
     let mut text = String::new();
-    let mut in_markup = false;
+    let mut markup: Option<String> = None;
     for c in message.chars() {
-        match c {
-            '<' => in_markup = true,
-            '>' if in_markup => in_markup = false,
-            _ if !in_markup => text.push(c),
-            _ => {}
+        match (&mut markup, c) {
+            (Some(_), '>') => markup = None,
+            (Some(m), c) if !c.is_whitespace() && c != '<' => m.push(c),
+            (Some(m), c) => {
+                text.push_str(m);
+                markup = (c == '<').then(|| "<".to_owned());
+                if c != '<' {
+                    text.push(c);
+                }
+            }
+            (None, '<') => markup = Some("<".to_owned()),
+            (None, c) => text.push(c),
         }
     }
+    text.push_str(&markup.unwrap_or_default());
     text.split_whitespace()
         .filter(|w| !w.starts_with("http://") && !w.starts_with("https://"))
         .collect::<Vec<_>>()
@@ -243,8 +251,8 @@ fn festive(message: &str) -> bool {
 
 /// Emoji and punctuation on their own aren't words, so rule 6's emoji doesn't count.
 fn twelve_words(message: &str) -> bool {
-    let words = message.split_whitespace();
-    words
+    plain_text(message)
+        .split_whitespace()
         .filter(|w| w.chars().any(char::is_alphanumeric))
         .count()
         <= 12
@@ -267,7 +275,9 @@ mod tests {
         assert!(!festive("hi 😀"));
         assert!(twelve_words(&"w ".repeat(12)));
         assert!(!twelve_words(&"w ".repeat(13)));
-        assert!(twelve_words(&format!("{} 🎄 !", "w ".repeat(12))));
+        assert!(twelve_words(&format!("{} 🎄 <:elf:12> !", "w ".repeat(12))));
+        assert!(!all_caps("🎄 1 < 2 and lowercase") && !all_caps("A <b") && !all_caps("<<b"));
+        assert!(!no_full_stops("🎄 1 <2 or 3>2. and done"));
         assert!(no_full_stops("no stops! see https://example.com"));
         assert!(!no_full_stops("one stop.") && !no_full_stops("trailing..."));
     }
