@@ -1072,7 +1072,10 @@ pub async fn on_message(
 fn in_text_order(content: &str, people: &[UserId]) -> Vec<UserId> {
     let mut found = Vec::new();
     for ping in content.split("<@").skip(1) {
-        let digits = ping.trim_start_matches('!').split('>').next().unwrap_or("");
+        let Some((inside, _)) = ping.split_once('>') else {
+            continue;
+        };
+        let digits = inside.strip_prefix('!').unwrap_or(inside);
         let id = digits
             .parse::<u64>()
             .ok()
@@ -1149,6 +1152,8 @@ mod tests {
         assert_eq!(in_text_order(text, &[tinsel, holly]), [holly, tinsel]);
         assert_eq!(in_text_order(text, &[tinsel]), [tinsel], "only people");
         assert!(in_text_order("<@0> <@x>", &[holly]).is_empty());
+        let unclosed = "<@1<@2> <@1>";
+        assert_eq!(in_text_order(unclosed, &[holly, tinsel]), [tinsel, holly]);
     }
 
     #[test]
