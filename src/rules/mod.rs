@@ -300,7 +300,8 @@ async fn said_on_join(
         silent: format!("didn't say a word within {secs}s of joining the VC."),
         wrong: format!("didn't say {what} within {secs}s of joining the VC."),
     };
-    judge_said(ctx, data, guild_id, user, rule, joined, want).await
+    let window = joined..joined + within + TRANSCRIBE_GRACE;
+    judge_said(ctx, data, guild_id, user, rule, window, want).await
 }
 
 /// What a rule wants someone to say, for [`judge_said`].
@@ -315,21 +316,22 @@ struct Want {
     wrong: String,
 }
 
-/// Ask Jev whether `user` said what `rule` wants from everything they've said since `since`, and
-/// punish them if not. If Jev fails, nobody's punished.
+/// Ask Jev whether `user` said what `rule` wants from everything they were heard saying in
+/// `window` (when it was transcribed), and punish them if not. If Jev fails, nobody's punished.
 async fn judge_said(
     ctx: &serenity::Context,
     data: &Data,
     guild_id: GuildId,
     user: UserId,
     rule: &Rule,
-    since: DateTime<Utc>,
+    window: std::ops::Range<DateTime<Utc>>,
     want: Want,
 ) -> Result<()> {
     let lines = data
         .db
-        .heard_since(guild_id.get(), user.get(), &db::fmt_time(since))
+        .heard_since(guild_id.get(), user.get(), &db::fmt_time(window.start))
         .await?;
+    let lines = heard_by(lines, window.end);
     if lines.is_empty() {
         return broken(ctx, data, guild_id, user, rule, &want.silent).await;
     }
@@ -366,6 +368,13 @@ async fn judge_said(
     }
     let why = format!("{} Heard:\n{}", want.wrong, quote(&heard.join("\n")));
     broken(ctx, data, guild_id, user, rule, &why).await
+}
+
+/// The `(text, at)` lines heard by `end`, so whoever's judged last gets no extra time.
+fn heard_by(mut lines: Vec<(String, String)>, end: DateTime<Utc>) -> Vec<(String, String)> {
+    let end = db::fmt_time(end); // fixed-width UTC, so it sorts as text
+    lines.retain(|(_, at)| *at <= end);
+    lines
 }
 
 /// Longest quote posted, in characters, so a naughty list post stays under Discord's 2000.
@@ -503,6 +512,15 @@ mod tests {
             hearing_from(|| true, Duration::ZERO).await.is_some(),
             "already hearing"
         );
+    }
+
+    #[test]
+    fn only_lines_heard_by_the_end_count() {
+        let t = |s| Utc::now() + chrono::Duration::seconds(s);
+        let line = |s| ("x".to_owned(), db::fmt_time(t(s)));
+        let end = t(20);
+        let lines = vec![line(0), line(19), line(21)];
+        assert_eq!(heard_by(lines, end), [line(0), line(19)]);
     }
 
     #[test]
