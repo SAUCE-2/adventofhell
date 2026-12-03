@@ -62,4 +62,21 @@ pub const RULES: &[Rule] = &[
             quiet_for: Duration::from_secs(10),
         },
     },
+    Rule {
+        id: "santas-quiz",
+        name: "Santa's quiz",
+        description: "Santa's watching. Every so often he'll pop into the VC with a **Christmas \
+                  trivia question**, and everyone there has **20 seconds** to answer it out \
+                  loud. Get it wrong or say nothing and you're timed out. Shouting the same answer \
+                  as whoever got there first is allowed, if you trust them.",
+        from: day(4),
+        until: None,
+        punishment: Punishment {
+            kind: Kind::Timeout,
+            secs: 10,
+        },
+        check: Check::Quiz {
+            answer_within: Duration::from_secs(20),
+        },
+    },
 ];
