@@ -516,7 +516,8 @@ mod tests {
 
     #[test]
     fn only_lines_heard_by_the_end_count() {
-        let t = |s| Utc::now() + chrono::Duration::seconds(s);
+        let now = Utc::now();
+        let t = |s| now + chrono::Duration::seconds(s);
         let line = |s| ("x".to_owned(), db::fmt_time(t(s)));
         let end = t(20);
         let lines = vec![line(0), line(19), line(21)];
