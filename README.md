@@ -76,7 +76,7 @@ dropped without being transcribed.
 
 - **Sent to Jev:** transcripts of what a participant said while a rule checks it, with their
   display name. Audio never leaves your server.
-- **Posted publicly:** each rule break in the naughty list, with what was heard or typed.
+- **Posted publicly:** each rule break in the naughty list, with what was heard, or a link to the message.
 - **Stored in the bot's database:** the activity log: participants' messages, reactions, voice
   joins, presence, transcripts, rule checks and punishments. Treat it as private.
 

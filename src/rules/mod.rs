@@ -360,21 +360,34 @@ fn first_word_in(text: &str, words: &[&'static str]) -> Option<&'static str> {
         .find_map(|w| words.iter().copied().find(|b| *b == w))
 }
 
-/// The first rule in force on `today` that `text` breaks, and why. `typed`: it was a message,
-/// not something said out loud.
-fn first_broken(today: NaiveDate, text: &str, typed: bool) -> Option<(&'static Rule, String)> {
+/// The first rule in force on `today` that `text` breaks, and why. `message`: the link to the
+/// message it was posted in, or `None` if it was said out loud. A message is linked, not quoted,
+/// so one in a private channel stays there.
+fn first_broken(
+    today: NaiveDate,
+    text: &str,
+    message: Option<&str>,
+) -> Option<(&'static Rule, String)> {
     if text.trim().is_empty() {
         return None;
     }
+    let what = |verb: &str| match message {
+        Some(link) => format!("{verb}: {link}"),
+        None => format!(
+            "{verb}:
+{}",
+            quote(text)
+        ),
+    };
     in_force(today).find_map(|rule| {
         let why = match rule.check {
             Check::Never { words } => {
                 let word = first_word_in(text, words)?;
-                let how = if typed { "typed" } else { "said" };
-                format!("{how} \"{word}\":\n{}", quote(text))
+                let how = if message.is_some() { "typed" } else { "said" };
+                what(&format!("{how} \"{word}\""))
             }
-            Check::EveryMessage { keeps, breaks } if typed && !keeps(text) => {
-                format!("posted a message that {breaks}:\n{}", quote(text))
+            Check::EveryMessage { keeps, breaks } if message.is_some() && !keeps(text) => {
+                what(&format!("posted a message that {breaks}"))
             }
             _ => return None,
         };
@@ -382,17 +395,17 @@ fn first_broken(today: NaiveDate, text: &str, typed: bool) -> Option<(&'static R
     })
 }
 
-/// A participant said `text` out loud (`typed` = false) or posted it: punish the first rule it
-/// breaks, so one slip is one punishment.
+/// A participant said `text` out loud (`message` = `None`) or posted it in `message`: punish the
+/// first rule it breaks, so one slip is one punishment.
 pub async fn on_words(
     ctx: &serenity::Context,
     data: &Data,
     guild_id: GuildId,
     user: UserId,
     text: &str,
-    typed: bool,
+    message: Option<&str>,
 ) -> Result<()> {
-    match first_broken(data.today(), text, typed) {
+    match first_broken(data.today(), text, message) {
         Some((rule, why)) => broken(ctx, data, guild_id, user, rule, &why).await,
         None => Ok(()),
     }
@@ -411,7 +424,16 @@ pub async fn on_message(
     if !crate::participant::is_participant(ctx, data, guild_id, msg.author.id, roles).await? {
         return Ok(());
     }
-    on_words(ctx, data, guild_id, msg.author.id, &msg.content, true).await
+    let link = msg.link();
+    on_words(
+        ctx,
+        data,
+        guild_id,
+        msg.author.id,
+        &msg.content,
+        Some(&link),
+    )
+    .await
 }
 
 /// What the rules channel says on a rule's first day.
@@ -564,30 +586,38 @@ mod tests {
 
     #[test]
     fn judges_speech_and_messages_by_the_rules_in_force() {
-        let id = |day_n, text, typed| first_broken(day(day_n), text, typed).map(|(r, _)| r.id);
-        assert_eq!(id(3, "yes", true), None, "not in force yet");
-        assert_eq!(id(5, "YES 🎄", true), Some("yes-no-game"));
+        let typed = Some("https://discord.com/channels/1/2/3");
+        let id = |day_n, text, message| first_broken(day(day_n), text, message).map(|(r, _)| r.id);
+        assert_eq!(id(3, "yes", typed), None, "not in force yet");
+        assert_eq!(id(5, "YES 🎄", typed), Some("yes-no-game"));
         assert_eq!(
-            id(5, "oh yes", false),
+            id(5, "oh yes", None),
             Some("yes-no-game"),
             "said out loud too"
         );
         assert_eq!(
-            id(5, "hello", false),
+            id(5, "hello", None),
             None,
             "message rules aren't about speech"
         );
         assert_eq!(
-            id(6, "hello 🎄", true),
+            id(6, "hello", typed),
             Some("all-caps"),
             "the first one it breaks"
         );
-        assert_eq!(id(6, "HELLO", true), Some("deck-the-halls"));
-        assert_eq!(id(13, "  ", true), None, "an image with no text");
-        let (_, why) = first_broken(day(5), "No way", false).unwrap();
-        assert_eq!(why, "said \"no\":\n> No way");
-        let (_, why) = first_broken(day(4), "hi", true).unwrap();
-        assert_eq!(why, "posted a message that wasn't in ALL CAPS:\n> hi");
+        assert_eq!(id(6, "HELLO", typed), Some("deck-the-halls"));
+        assert_eq!(id(13, "  ", typed), None, "an image with no text");
+        let (_, why) = first_broken(day(5), "No way", None).unwrap();
+        assert_eq!(
+            why,
+            "said \"no\":
+> No way"
+        );
+        let (_, why) = first_broken(day(4), "hi", typed).unwrap();
+        assert_eq!(
+            why,
+            "posted a message that wasn't in ALL CAPS: https://discord.com/channels/1/2/3"
+        );
     }
 
     #[test]

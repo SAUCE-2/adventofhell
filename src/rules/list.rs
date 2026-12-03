@@ -210,17 +210,27 @@ pub const RULES: &[Rule] = &[
     },
 ];
 
-/// The words of a message that are text, not a mention, custom emoji or link.
-fn plain_words(message: &str) -> impl Iterator<Item = &str> {
-    message.split_whitespace().filter(|w| {
-        !(w.starts_with('<') && w.ends_with('>'))
-            && !w.starts_with("http://")
-            && !w.starts_with("https://")
-    })
+/// A message's text without its mentions, custom emoji and links: `<...>` spans and words starting
+/// `http://` or `https://`.
+fn plain_text(message: &str) -> String {
+    let mut text = String::new();
+    let mut in_markup = false;
+    for c in message.chars() {
+        match c {
+            '<' => in_markup = true,
+            '>' if in_markup => in_markup = false,
+            _ if !in_markup => text.push(c),
+            _ => {}
+        }
+    }
+    text.split_whitespace()
+        .filter(|w| !w.starts_with("http://") && !w.starts_with("https://"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn all_caps(message: &str) -> bool {
-    !plain_words(message).any(|w| w.chars().any(char::is_lowercase))
+    !plain_text(message).chars().any(char::is_lowercase)
 }
 
 fn festive(message: &str) -> bool {
@@ -231,12 +241,17 @@ fn festive(message: &str) -> bool {
     message.contains(EMOJI)
 }
 
+/// Emoji and punctuation on their own aren't words, so rule 6's emoji doesn't count.
 fn twelve_words(message: &str) -> bool {
-    message.split_whitespace().count() <= 12
+    let words = message.split_whitespace();
+    words
+        .filter(|w| w.chars().any(char::is_alphanumeric))
+        .count()
+        <= 12
 }
 
 fn no_full_stops(message: &str) -> bool {
-    !plain_words(message).any(|w| w.contains('.'))
+    !plain_text(message).contains('.')
 }
 
 #[cfg(test)]
@@ -246,11 +261,13 @@ mod tests {
     #[test]
     fn message_tests() {
         assert!(all_caps("HELLO <@7> <:elf:12> https://example.com/x 123 !"));
-        assert!(!all_caps("HELLo"));
+        assert!(all_caps("HELLO <:elf:12>! 🎄"));
+        assert!(!all_caps("HELLo") && !all_caps("HI<@7>there"));
         assert!(festive("hi 🎄") && festive("❄️") && festive("🧑‍🎄 bells 🔔"));
         assert!(!festive("hi 😀"));
         assert!(twelve_words(&"w ".repeat(12)));
         assert!(!twelve_words(&"w ".repeat(13)));
+        assert!(twelve_words(&format!("{} 🎄 !", "w ".repeat(12))));
         assert!(no_full_stops("no stops! see https://example.com"));
         assert!(!no_full_stops("one stop.") && !no_full_stops("trailing..."));
     }
