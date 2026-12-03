@@ -248,7 +248,8 @@ async fn ask(
                 trivia.asks, trivia.answer
             ),
         };
-        if let Err(e) = judge_said(ctx, data, guild_id, user, rule, asked, want).await {
+        let window = asked..asked + answer_within + TRANSCRIBE_GRACE;
+        if let Err(e) = judge_said(ctx, data, guild_id, user, rule, window, want).await {
             tracing::warn!(%guild_id, %user, "judging the quiz failed: {e:#}");
         }
     }

@@ -6,7 +6,8 @@ cd "$(dirname "$0")/.."
 mkdir -p assets/quiz
 say() {
   [ -f "$2" ] && return
-  uvx edge-tts --voice en-GB-RyanNeural --pitch=-12Hz --rate=-8% --text "$1" --write-media "$2"
+  uvx edge-tts --voice en-GB-RyanNeural --pitch=-12Hz --rate=-8% --text "$1" --write-media "$2.part"
+  mv "$2.part" "$2" # only once it's whole, so an interrupted run redoes it
   echo "spoke $2"
 }
 say "Ho ho ho! It's Santa's quiz." assets/quiz/intro.mp3
