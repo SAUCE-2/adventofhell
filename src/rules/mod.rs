@@ -2,6 +2,7 @@
 //! for what each [`Check`] needs, asks Jev, and punishes whoever breaks one, posting it in the
 //! naughty list channel.
 
+pub mod bells;
 pub mod karaoke;
 pub mod list;
 
@@ -9,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use chrono::{DateTime, NaiveDate, Utc};
-use dashmap::DashMap;
+use dashmap::{DashMap, DashSet};
 use poise::serenity_prelude::{self as serenity, ChannelId, GuildId, UserId};
 use serde_json::json;
 
@@ -53,6 +54,9 @@ pub enum Check {
         /// What they have to sing, as Jev is told it.
         lyrics: &'static str,
     },
+    /// Every so often the bot rings sleigh bells in the monitored VC, and every participant there
+    /// has to make no sound for `quiet_for` after they stop. See [`bells`].
+    SilenceOnBells { quiet_for: Duration },
 }
 
 /// A day in December 2026.
@@ -110,6 +114,10 @@ pub struct Watching {
     joined: DashMap<(GuildId, UserId), Instant>,
     /// Today's karaoke round per guild: `(day, when)`, `None` once it's started or happened.
     karaoke: DashMap<GuildId, (NaiveDate, Option<DateTime<Utc>>)>,
+    /// When the sleigh bells next ring per guild.
+    bells: DashMap<GuildId, Instant>,
+    /// Guilds where a karaoke round or the sleigh bells' silence is on, so the two never overlap.
+    playing: DashSet<GuildId>,
 }
 
 /// A participant joined the monitored VC (`channel`): start every check that's about joining.
