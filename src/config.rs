@@ -10,8 +10,9 @@ pub struct Config {
     pub database_url: String,
     pub whisper_model: String,
     pub jev_api_key: Option<String>,
-    /// The karaoke rule's backing track (an MP3 kept out of the public repo and image).
-    pub karaoke_track: String,
+    /// The rules' sounds, kept out of the public repo and image: `<rule number>.mp3` each, e.g.
+    /// `3.mp3` for rule 3.
+    pub sounds_dir: String,
     /// Timezone that defines "today": which rules are in force, and the activity log's `day`.
     pub tz: Tz,
 }
@@ -35,7 +36,7 @@ impl Config {
             whisper_model: var("WHISPER_MODEL")
                 .unwrap_or_else(|| "models/ggml-large-v3-turbo-q5_0.bin".into()),
             jev_api_key: var("JEV_API_KEY"),
-            karaoke_track: var("KARAOKE_TRACK").unwrap_or_else(|| "data/last-christmas.mp3".into()),
+            sounds_dir: var("SOUNDS_DIR").unwrap_or_else(|| "data/sounds".into()),
             tz: var("BOT_TZ")
                 .unwrap_or_else(|| "Europe/London".into())
                 .parse()
@@ -65,7 +66,7 @@ mod tests {
         assert_eq!(c.jev_api_key, None, "blank is unset");
         assert_eq!(c.database_url, "sqlite://data/adventofhell.db");
         assert_eq!(c.tz, chrono_tz::Europe::London);
-        assert_eq!(c.karaoke_track, "data/last-christmas.mp3");
+        assert_eq!(c.sounds_dir, "data/sounds");
 
         let c = parse(&[
             ("DISCORD_TOKEN", "t"),

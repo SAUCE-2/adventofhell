@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result};
 use poise::serenity_prelude::{self as serenity, ChannelId, GuildId, UserId};
 use serde_json::json;
+use songbird::input::File;
 
 use super::karaoke::{free_crowd, play, random};
 use super::{Check, Rule, broken, in_force};
@@ -19,9 +20,6 @@ use crate::voice::segmenter::Limits;
 
 /// Minutes between one ring and the next, picked at random so nobody can see it coming.
 const GAP_MINS: Range<u64> = 15..45;
-
-/// The jingle, synthesised by `scripts/sleigh-bells.py`.
-const BELLS: &[u8] = include_bytes!("../../assets/sleigh-bells.mp3");
 
 /// Ring the bells in each guild once it's time and participants are in the VC. Runs every 30
 /// seconds.
@@ -58,6 +56,12 @@ async fn maybe_ring(
     let due = *data.rules.bells.entry(guild_id).or_insert_with(next_ring);
     if Instant::now() < due || data.monitor.hearing_in(guild_id) != Some(channel) {
         return Ok(()); // not yet, or can't hear anyone break it
+    }
+    let sound = rule.sound(&data.cfg.sounds_dir);
+    if !sound.is_file() {
+        tracing::warn!(%guild_id, "no sleigh bells at {}; not ringing", sound.display());
+        data.rules.bells.insert(guild_id, next_ring()); // so it warns once a gap, not every tick
+        return Ok(());
     }
     let crowd = free_crowd(ctx, data, guild_id, channel, config.participant_role_id).await?;
     if crowd.is_empty() || !data.rules.playing.insert(guild_id) {
@@ -98,7 +102,7 @@ async fn ring(
         .await
         .and_then(|m| m.get(guild_id))
         .context("not in voice")?;
-    play(&call, BELLS.into()).await?;
+    play(&call, File::new(rule.sound(&data.cfg.sounds_dir)).into()).await?;
     tokio::time::sleep(grace).await;
     let before = data.monitor.loud_ticks(guild_id);
     tokio::time::sleep(quiet_for).await;
@@ -158,16 +162,5 @@ mod tests {
             assert!(wait <= Duration::from_secs(GAP_MINS.end * 60));
             assert!(wait >= Duration::from_secs(GAP_MINS.start * 60 - 1));
         }
-    }
-
-    #[tokio::test]
-    async fn songbird_can_decode_the_bells() {
-        use songbird::input::Input;
-        use songbird::input::codecs::{get_codec_registry, get_probe};
-        let input = Input::from(BELLS)
-            .make_playable_async(get_codec_registry(), get_probe())
-            .await
-            .expect("the bells decode");
-        assert!(input.is_playable());
     }
 }
