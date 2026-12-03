@@ -55,8 +55,12 @@ pub enum Check {
         lyrics: &'static str,
     },
     /// Every so often the bot rings sleigh bells in the monitored VC, and every participant there
-    /// has to make no sound for `quiet_for` after they stop. See [`bells`].
-    SilenceOnBells { quiet_for: Duration },
+    /// has `grace` after they stop to finish talking, then has to make no sound for `quiet_for`.
+    /// See [`bells`].
+    SilenceOnBells {
+        grace: Duration,
+        quiet_for: Duration,
+    },
 }
 
 /// A day in December 2026.
