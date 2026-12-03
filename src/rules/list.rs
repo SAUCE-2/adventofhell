@@ -66,17 +66,18 @@ pub const RULES: &[Rule] = &[
         id: "santas-quiz",
         name: "Santa's quiz",
         description: "Santa's watching. Every so often he'll pop into the VC with a **Christmas \
-                  trivia question**, and everyone there has **20 seconds** to answer it out \
-                  loud. Get it wrong or say nothing and you're timed out. Shouting the same answer \
-                  as whoever got there first is allowed, if you trust them.",
+                  trivia question**. The first of you to shout the right answer within **20 \
+                  seconds** gets **5 minutes** to ping someone in the grotto, and they're \
+                  **server-muted for 30 seconds**. Choose wisely.",
         from: day(4),
         until: None,
         punishment: Punishment {
-            kind: Kind::Timeout,
-            secs: 10,
+            kind: Kind::Mute,
+            secs: 30,
         },
         check: Check::Quiz {
             answer_within: Duration::from_secs(20),
+            pick_within: Duration::from_secs(5 * 60),
         },
     },
 ];

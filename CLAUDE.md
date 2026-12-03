@@ -57,6 +57,7 @@ variant and handle it in `src/rules/mod.rs`, with a test. Admins only choose pun
   is in it. Whoever joins it empty brings the bot in; their time to speak starts once it can hear.
 - **Rules channel**: where each rule is posted on its first day.
 - **Naughty list**: the channel where every rule break and its punishment is posted.
-- **Grotto**: the channel for rules that need people to post things (none yet).
+- **Grotto**: the channel for rules that need people to post things, e.g. where the winner of
+  Santa's quiz pings who to punish.
 - **Activity log**: the raw record of everything participants do, for Wrapped and the awards at
   the end. Nothing about anyone else is logged.
