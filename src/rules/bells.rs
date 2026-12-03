@@ -26,15 +26,14 @@ const BELLS: &[u8] = include_bytes!("../../assets/sleigh-bells.mp3");
 /// Ring the bells in each guild once it's time and participants are in the VC. Runs every 30
 /// seconds.
 pub async fn tick(ctx: &serenity::Context, data: &Data) -> Result<()> {
-    let Some((rule, quiet_for)) = in_force(data.today()).find_map(|r| match r.check {
-        Check::SilenceOnBells { quiet_for } => Some((r, quiet_for)),
-        _ => None,
-    }) else {
+    let Some(rule) =
+        in_force(data.today()).find(|r| matches!(r.check, Check::SilenceOnBells { .. }))
+    else {
         return Ok(());
     };
     for g in data.db.guilds().await? {
         let guild_id = GuildId::new(g as u64);
-        if let Err(e) = maybe_ring(ctx, data, guild_id, rule, quiet_for).await {
+        if let Err(e) = maybe_ring(ctx, data, guild_id, rule).await {
             tracing::warn!(%guild_id, "sleigh bells failed: {e:#}");
         }
     }
@@ -51,7 +50,6 @@ async fn maybe_ring(
     data: &Data,
     guild_id: GuildId,
     rule: &'static Rule,
-    quiet_for: Duration,
 ) -> Result<()> {
     let config = data.db.guild(guild_id.get()).await?;
     let Some(channel) = config.voice_channel_id.map(|c| ChannelId::new(c as u64)) else {
@@ -70,7 +68,7 @@ async fn maybe_ring(
     stats::record(data, guild_id, log.channel(channel)).await;
     let (ctx, data) = (ctx.clone(), data.clone());
     tokio::spawn(async move {
-        let result = ring(&ctx, &data, guild_id, &crowd, rule, quiet_for).await;
+        let result = ring(&ctx, &data, guild_id, &crowd, rule).await;
         data.rules.playing.remove(&guild_id);
         if let Err(e) = result {
             tracing::warn!(%guild_id, "sleigh bells failed: {e:#}");
@@ -84,21 +82,24 @@ async fn maybe_ring(
     Ok(())
 }
 
-/// Ring, wait out the silence and punish whoever in `crowd` made a sound, even if they've left
-/// since (a timeout catches up with them when they're back).
+/// Ring, wait out the grace and the silence, and punish whoever in `crowd` made a sound in the
+/// silence, even if they've left since (a timeout catches up with them when they're back).
 async fn ring(
     ctx: &serenity::Context,
     data: &Data,
     guild_id: GuildId,
     crowd: &[UserId],
     rule: &Rule,
-    quiet_for: Duration,
 ) -> Result<()> {
+    let Check::SilenceOnBells { grace, quiet_for } = rule.check else {
+        return Ok(());
+    };
     let call = songbird::get(ctx)
         .await
         .and_then(|m| m.get(guild_id))
         .context("not in voice")?;
     play(&call, BELLS.into()).await?;
+    tokio::time::sleep(grace).await;
     let before = data.monitor.loud_ticks(guild_id);
     tokio::time::sleep(quiet_for).await;
     let after = data.monitor.loud_ticks(guild_id);
@@ -109,7 +110,7 @@ async fn ring(
             stats::record(data, guild_id, log.user(user)).await;
             continue;
         }
-        let why = format!("made a sound within {secs}s of the sleigh bells.");
+        let why = format!("made a sound during the {secs}s of silence after the sleigh bells.");
         if let Err(e) = broken(ctx, data, guild_id, user, rule, &why).await {
             tracing::warn!(%guild_id, %user, "punishing failed: {e:#}");
         }

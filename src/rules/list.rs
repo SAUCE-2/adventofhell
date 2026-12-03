@@ -48,9 +48,9 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "silent-night",
         name: "Silent night",
-        description: "Every so often I'll ring **sleigh bells** in the VC. When they stop, \
-                  everyone in the VC stays completely silent for **10 seconds**. Not a word, not \
-                  a cough.",
+        description: "Every so often I'll ring **sleigh bells** in the VC. When they stop, you \
+                  have **5 seconds** to finish what you're saying, then everyone in the VC stays \
+                  completely silent for **10 seconds**. Not a word, not a cough.",
         from: day(3),
         until: None,
         punishment: Punishment {
@@ -58,6 +58,7 @@ pub const RULES: &[Rule] = &[
             secs: 10,
         },
         check: Check::SilenceOnBells {
+            grace: Duration::from_secs(5),
             quiet_for: Duration::from_secs(10),
         },
     },
