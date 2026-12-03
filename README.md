@@ -79,8 +79,9 @@ curl -fsSL https://raw.githubusercontent.com/SAUCE-2/adventofhell/main/deploy/st
 ```
 
 It runs the image from GHCR as a Podman Quadlet service, updated within 2 minutes of each merge to
-`main`. The karaoke rule's backing track isn't in the repo or image: copy it into the data volume
-with `podman cp last-christmas.mp3 adventofhell:/data/`. Without it there's no karaoke. Elsewhere, `docker compose up -d` with a filled-in `.env` (see [`.env.example`](.env.example)).
+`main`. The rules' sounds aren't in the repo or image: each is `sounds/<rule number>.mp3` in the
+data volume (`2.mp3` the karaoke backing track, `3.mp3` the sleigh bells), copied in with e.g.
+`podman cp 3.mp3 adventofhell:/data/sounds/`. A rule whose sound is missing doesn't play. Elsewhere, `docker compose up -d` with a filled-in `.env` (see [`.env.example`](.env.example)).
 
 Developing: `./dev.sh cargo test` builds and tests inside a toolchain image; `cargo test` works
 directly with cmake, clang and libopus installed.

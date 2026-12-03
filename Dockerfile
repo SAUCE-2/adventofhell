@@ -50,7 +50,7 @@ COPY --link --from=builder /usr/local/bin/adventofhell /usr/local/bin/adventofhe
 USER hell
 ENV DATABASE_URL=sqlite:///data/adventofhell.db \
     WHISPER_MODEL=/models/ggml-large-v3-turbo-q5_0.bin \
-    KARAOKE_TRACK=/data/last-christmas.mp3
+    SOUNDS_DIR=/data/sounds
 VOLUME /data
 CMD ["adventofhell"]
 # Shown by /status; .git is dockerignored, so CI passes the commit and its version in. Set last, and

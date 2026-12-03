@@ -250,18 +250,15 @@ async fn round(
     rule: &Rule,
     lyrics: &str,
 ) -> Result<()> {
-    let track = &data.cfg.karaoke_track;
-    anyhow::ensure!(
-        std::fs::metadata(track).is_ok(),
-        "no backing track at {track}"
-    );
+    let track = rule.sound(&data.cfg.sounds_dir);
+    anyhow::ensure!(track.is_file(), "no backing track at {}", track.display());
     let call = songbird::get(ctx)
         .await
         .and_then(|m| m.get(guild_id))
         .context("not in voice")?;
     play(&call, WARNING.into()).await?;
     let started = Utc::now();
-    play(&call, File::new(track.clone()).into()).await?;
+    play(&call, File::new(track).into()).await?;
     tokio::time::sleep(TRANSCRIBE_GRACE).await;
     if in_channel(ctx, guild_id, singer) != Some(channel) {
         let why = "was secretly picked for Last Christmas karaoke and left the VC mid-song.";

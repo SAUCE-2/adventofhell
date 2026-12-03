@@ -73,6 +73,11 @@ impl Rule {
         self.from <= today && self.until.is_none_or(|u| today <= u)
     }
 
+    /// Its sound in `sounds_dir` (see [`crate::config::Config::sounds_dir`]), if it plays one.
+    pub fn sound(&self, sounds_dir: &str) -> std::path::PathBuf {
+        std::path::Path::new(sounds_dir).join(format!("{}.mp3", self.number()))
+    }
+
     /// Its number, counting from 1 in [`list::RULES`].
     pub fn number(&self) -> usize {
         list::RULES
@@ -454,6 +459,10 @@ mod tests {
         assert!(!rule(2, Some(3)).in_force(day(4)));
         assert_eq!(in_force(day(1)).next().map(|r| r.id), Some("jingle-bells"));
         assert_eq!(find("jingle-bells").unwrap().number(), 1);
+        assert_eq!(
+            find("silent-night").unwrap().sound("data/sounds"),
+            std::path::Path::new("data/sounds").join("3.mp3")
+        );
         assert!(find("nope").is_none());
     }
 
