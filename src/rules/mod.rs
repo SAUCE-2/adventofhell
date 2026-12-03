@@ -61,6 +61,14 @@ pub enum Check {
         grace: Duration,
         quiet_for: Duration,
     },
+    /// A participant must never say out loud or type any of `words` (lowercase, whole words).
+    Never { words: &'static [&'static str] },
+    /// Every message a participant posts with text in it must pass `keeps`. `breaks` says how one
+    /// that doesn't broke it, for the naughty list, e.g. `"wasn't in ALL CAPS"`.
+    EveryMessage {
+        keeps: fn(&str) -> bool,
+        breaks: &'static str,
+    },
 }
 
 /// A day in December 2026.
@@ -344,6 +352,68 @@ pub async fn post_naughty(
     Ok(())
 }
 
+/// The first of `words` that's a whole word in `text`, ignoring case.
+fn first_word_in(text: &str, words: &[&'static str]) -> Option<&'static str> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .map(|w| w.trim_matches('\''))
+        .find_map(|w| words.iter().copied().find(|b| *b == w))
+}
+
+/// The first rule in force on `today` that `text` breaks, and why. `typed`: it was a message,
+/// not something said out loud.
+fn first_broken(today: NaiveDate, text: &str, typed: bool) -> Option<(&'static Rule, String)> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    in_force(today).find_map(|rule| {
+        let why = match rule.check {
+            Check::Never { words } => {
+                let word = first_word_in(text, words)?;
+                let how = if typed { "typed" } else { "said" };
+                format!("{how} \"{word}\":\n{}", quote(text))
+            }
+            Check::EveryMessage { keeps, breaks } if typed && !keeps(text) => {
+                format!("posted a message that {breaks}:\n{}", quote(text))
+            }
+            _ => return None,
+        };
+        Some((rule, why))
+    })
+}
+
+/// A participant said `text` out loud (`typed` = false) or posted it: punish the first rule it
+/// breaks, so one slip is one punishment.
+pub async fn on_words(
+    ctx: &serenity::Context,
+    data: &Data,
+    guild_id: GuildId,
+    user: UserId,
+    text: &str,
+    typed: bool,
+) -> Result<()> {
+    match first_broken(data.today(), text, typed) {
+        Some((rule, why)) => broken(ctx, data, guild_id, user, rule, &why).await,
+        None => Ok(()),
+    }
+}
+
+/// Someone posted `msg`: if they're a participant, judge it by the rules about messages.
+pub async fn on_message(
+    ctx: &serenity::Context,
+    data: &Data,
+    msg: &serenity::Message,
+) -> Result<()> {
+    let Some(guild_id) = msg.guild_id else {
+        return Ok(());
+    };
+    let roles = msg.member.as_ref().map(|m| m.roles.as_slice());
+    if !crate::participant::is_participant(ctx, data, guild_id, msg.author.id, roles).await? {
+        return Ok(());
+    }
+    on_words(ctx, data, guild_id, msg.author.id, &msg.content, true).await
+}
+
 /// What the rules channel says on a rule's first day.
 fn announcement(rule: &Rule) -> String {
     format!(
@@ -481,6 +551,43 @@ mod tests {
             announcement(rule),
             format!("📜 **Rule 1: Jingle all the way**\n{}", rule.description)
         );
+    }
+
+    #[test]
+    fn finds_banned_words_only_as_whole_words() {
+        let words = &["no", "like"];
+        assert_eq!(first_word_in("Well, NO.", words), Some("no"));
+        assert_eq!(first_word_in("i'd 'like' that", words), Some("like"));
+        assert_eq!(first_word_in("nobody likes unlikely snow", words), None);
+        assert_eq!(first_word_in("no-one", words), Some("no"));
+    }
+
+    #[test]
+    fn judges_speech_and_messages_by_the_rules_in_force() {
+        let id = |day_n, text, typed| first_broken(day(day_n), text, typed).map(|(r, _)| r.id);
+        assert_eq!(id(3, "yes", true), None, "not in force yet");
+        assert_eq!(id(5, "YES 🎄", true), Some("yes-no-game"));
+        assert_eq!(
+            id(5, "oh yes", false),
+            Some("yes-no-game"),
+            "said out loud too"
+        );
+        assert_eq!(
+            id(5, "hello", false),
+            None,
+            "message rules aren't about speech"
+        );
+        assert_eq!(
+            id(6, "hello 🎄", true),
+            Some("all-caps"),
+            "the first one it breaks"
+        );
+        assert_eq!(id(6, "HELLO", true), Some("deck-the-halls"));
+        assert_eq!(id(13, "  ", true), None, "an image with no text");
+        let (_, why) = first_broken(day(5), "No way", false).unwrap();
+        assert_eq!(why, "said \"no\":\n> No way");
+        let (_, why) = first_broken(day(4), "hi", true).unwrap();
+        assert_eq!(why, "posted a message that wasn't in ALL CAPS:\n> hi");
     }
 
     #[test]

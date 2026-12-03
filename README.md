@@ -7,8 +7,8 @@ it stays. Break one and the bot punishes you and puts you on the naughty list.
 
 Only members with the participant role take part. The bot sits in one voice channel, transcribes
 what participants say there locally with [Whisper](https://github.com/ggerganov/whisper.cpp), and
-asks [Jev](https://typesafe.ai) whether they kept each rule. Everything participants do is logged
-for the end-of-month Wrapped and awards.
+asks [Jev](https://typesafe.ai) about the rules that need judging. Messages are checked too.
+Everything participants do is logged for the end-of-month Wrapped and awards.
 
 ## Rules
 
@@ -20,6 +20,20 @@ to add one). Each is posted in the rules channel on its first day.
 | 1 | 1 Dec | Every time you join the VC, say "Jingle Bells" within 30 seconds | Disconnected from VC |
 | 2 | 2 Dec | Once a day, with 3+ participants in the VC, the bot plays Last Christmas and secretly picks one to sing the first chorus | Server-muted for 1m |
 | 3 | 3 Dec | Every 15–60 minutes the bot rings sleigh bells in the VC; after they stop, 5 seconds to finish talking, then everyone there stays silent for 10 seconds | Timed out for 10s |
+| 4 | 4 Dec | Every message in ALL CAPS | Timed out for 1m |
+| 5 | 5 Dec | Never say or type "yes" or "no" | Timed out for 30s |
+| 6 | 6 Dec | Every message has a festive emoji | Timed out for 1m |
+| 7 | 7 Dec | Every time you join the VC, also say "Ho ho ho" within 30 seconds | Disconnected from VC |
+| 8 | 8 Dec | Never say or type "like" | Timed out for 30s |
+| 9 | 9 Dec | No message over 12 words | Timed out for 1m |
+| 10 | 10 Dec | No swearing, out loud or in chat | Timed out for 1m |
+| 11 | 11 Dec | No full stops in messages | Timed out for 1m |
+| 12 | 12 Dec | Never say or type "OK" or "okay" | Timed out for 30s |
+| 13 | 13 Dec | Never say or type "what" | Timed out for 30s |
+
+Words are matched in what Whisper hears and in messages, whole words only. Mentions, custom emoji
+and links don't count towards ALL CAPS or full stops. One message or sentence breaks at most one
+rule: the first in the list.
 
 ## Punishments
 
@@ -62,7 +76,7 @@ dropped without being transcribed.
 
 - **Sent to Jev:** transcripts of what a participant said while a rule checks it, with their
   display name. Audio never leaves your server.
-- **Posted publicly:** each rule break in the naughty list, with what was heard.
+- **Posted publicly:** each rule break in the naughty list, with what was heard or typed.
 - **Stored in the bot's database:** the activity log: participants' messages, reactions, voice
   joins, presence, transcripts, rule checks and punishments. Treat it as private.
 

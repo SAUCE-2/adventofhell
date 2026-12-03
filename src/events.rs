@@ -22,7 +22,9 @@ pub async fn handle(ctx: &serenity::Context, event: &FullEvent, data: &Data) -> 
         FullEvent::GuildRoleDelete { guild_id, .. } => spawn_report(ctx, data, *guild_id),
         FullEvent::ChannelDelete { channel, .. } => spawn_report(ctx, data, channel.guild_id),
         FullEvent::Message { new_message } if !new_message.author.bot => {
-            punish::on_message(ctx, data, new_message).await?;
+            if !punish::on_message(ctx, data, new_message).await? {
+                rules::on_message(ctx, data, new_message).await?;
+            }
         }
         FullEvent::ReactionAdd { add_reaction } => {
             punish::on_reaction(ctx, data, add_reaction).await?;

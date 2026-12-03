@@ -385,7 +385,7 @@ async fn on_heard(ctx: &serenity::Context, data: &Data, h: Heard) -> Result<()> 
     .channel(h.channel)
     .participant(Some(true));
     stats::record(data, h.guild_id, log).await;
-    Ok(())
+    crate::rules::on_words(ctx, data, h.guild_id, h.user, &text, false).await
 }
 
 /// Everyone in `channel` but bots (this one included).
