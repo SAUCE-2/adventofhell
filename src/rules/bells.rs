@@ -12,7 +12,7 @@ use poise::serenity_prelude::{self as serenity, ChannelId, GuildId, UserId};
 use serde_json::json;
 
 use super::karaoke::{free_crowd, play, random};
-use super::{Check, Rule, broken, in_channel, in_force};
+use super::{Check, Rule, broken, in_force};
 use crate::app::Data;
 use crate::stats::{self, Log, kind};
 use crate::voice::segmenter::Limits;
@@ -70,7 +70,7 @@ async fn maybe_ring(
     stats::record(data, guild_id, log.channel(channel)).await;
     let (ctx, data) = (ctx.clone(), data.clone());
     tokio::spawn(async move {
-        let result = ring(&ctx, &data, guild_id, channel, &crowd, rule, quiet_for).await;
+        let result = ring(&ctx, &data, guild_id, &crowd, rule, quiet_for).await;
         data.rules.playing.remove(&guild_id);
         if let Err(e) = result {
             tracing::warn!(%guild_id, "sleigh bells failed: {e:#}");
@@ -84,12 +84,12 @@ async fn maybe_ring(
     Ok(())
 }
 
-/// Ring, wait out the silence and punish whoever in `crowd` made a sound.
+/// Ring, wait out the silence and punish whoever in `crowd` made a sound, even if they've left
+/// since (a timeout catches up with them when they're back).
 async fn ring(
     ctx: &serenity::Context,
     data: &Data,
     guild_id: GuildId,
-    channel: ChannelId,
     crowd: &[UserId],
     rule: &Rule,
     quiet_for: Duration,
@@ -104,9 +104,6 @@ async fn ring(
     let after = data.monitor.loud_ticks(guild_id);
     let secs = quiet_for.as_secs();
     for &user in crowd {
-        if in_channel(ctx, guild_id, user) != Some(channel) {
-            continue; // left: nothing to judge
-        }
         if !made_a_sound(&before, &after, user) {
             let log = Log::new(kind::RULE_KEPT, json!({ "rule": rule.id }));
             stats::record(data, guild_id, log.user(user)).await;
