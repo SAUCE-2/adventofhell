@@ -93,26 +93,24 @@ async fn maybe_start(
     if at.is_none_or(|at| Utc::now() < at) || data.monitor.listening_in(guild_id) != Some(channel) {
         return Ok(());
     }
-    let mut crowd = crowd(ctx, guild_id, channel, config.participant_role_id);
-    // Someone muted or deafened by a punishment can't sing (or hear the track).
-    let mut free = Vec::new();
-    for u in crowd.drain(..) {
-        if data.db.penalties(guild_id.get(), u.get()).await?.is_empty() {
-            free.push(u);
-        }
-    }
-    if free.len() < MIN_CROWD {
-        return Ok(());
+    let free = free_crowd(ctx, data, guild_id, channel, config.participant_role_id).await?;
+    if free.len() < MIN_CROWD || !data.rules.playing.insert(guild_id) {
+        return Ok(()); // too few, or the sleigh bells are ringing
     }
     let singer = free[random() as usize % free.len()];
     let log = Log::new(kind::KARAOKE, json!({ "rule": rule.id, "crowd": free }));
     // Not stats::record, which swallows errors: this entry is what stops a second round today.
     let log = log.user(singer).channel(channel);
-    data.db.log_activity(guild_id.get(), &log, today).await?;
+    if let Err(e) = data.db.log_activity(guild_id.get(), &log, today).await {
+        data.rules.playing.remove(&guild_id);
+        return Err(e);
+    }
     data.rules.karaoke.insert(guild_id, (today, None));
     let (ctx, data) = (ctx.clone(), data.clone());
     tokio::spawn(async move {
-        if let Err(e) = round(&ctx, &data, guild_id, channel, singer, rule, lyrics).await {
+        let result = round(&ctx, &data, guild_id, channel, singer, rule, lyrics).await;
+        data.rules.playing.remove(&guild_id);
+        if let Err(e) = result {
             tracing::warn!(%guild_id, "karaoke round failed: {e:#}");
             let log = Log::new(
                 kind::RULE_CHECK_FAILED,
@@ -122,6 +120,24 @@ async fn maybe_start(
         }
     });
     Ok(())
+}
+
+/// Participants in `channel` who aren't muted or deafened by a punishment, so can sing (or hear
+/// the track, or the bells).
+pub(super) async fn free_crowd(
+    ctx: &serenity::Context,
+    data: &Data,
+    guild_id: GuildId,
+    channel: ChannelId,
+    role: Option<i64>,
+) -> Result<Vec<UserId>> {
+    let mut free = Vec::new();
+    for u in crowd(ctx, guild_id, channel, role) {
+        if data.db.penalties(guild_id.get(), u.get()).await?.is_empty() {
+            free.push(u);
+        }
+    }
+    Ok(free)
 }
 
 /// Participants in `channel`, from the cache.
@@ -218,7 +234,7 @@ fn on_day(day: NaiveDate, minute: u32, tz: Tz) -> DateTime<Utc> {
 }
 
 /// A random number, from the standard library's randomly seeded hasher.
-fn random() -> u64 {
+pub(super) fn random() -> u64 {
     std::collections::hash_map::RandomState::new()
         .build_hasher()
         .finish()
@@ -291,7 +307,10 @@ async fn round(
 }
 
 /// Play `input` in `call` and wait until it's finished.
-async fn play(call: &Arc<tokio::sync::Mutex<songbird::Call>>, input: Input) -> Result<()> {
+pub(super) async fn play(
+    call: &Arc<tokio::sync::Mutex<songbird::Call>>,
+    input: Input,
+) -> Result<()> {
     let track = call.lock().await.play_input(input);
     track.make_playable_async().await?; // a file that can't be read or decoded fails here
     loop {

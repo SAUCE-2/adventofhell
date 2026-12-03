@@ -51,6 +51,8 @@ pub mod kind {
     /// A karaoke round started, about the secretly picked singer: `{rule, crowd}` (`crowd`: the
     /// participants it was picked from).
     pub const KARAOKE: &str = "karaoke";
+    /// The sleigh bells rang: `{rule, crowd}` (`crowd`: the participants who had to stay silent).
+    pub const BELLS: &str = "bells";
     /// A server mute or deafen that a punishment wanted was lifted, so it was doubled:
     /// `{mute, deafen, until}` (`mute`/`deafen`: which was lifted; `until`: kind → new end).
     pub const BYPASS: &str = "bypass";

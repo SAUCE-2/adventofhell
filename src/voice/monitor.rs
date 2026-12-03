@@ -18,7 +18,7 @@ use songbird::events::context_data::DisconnectReason;
 use songbird::events::{CoreEvent, Event, EventContext, EventHandler};
 use tokio::sync::mpsc;
 
-use super::segmenter::{Limits, Segmenter};
+use super::segmenter::{Limits, Segmenter, is_quiet};
 use crate::app::Data;
 use crate::stats::{self, Log, kind};
 
@@ -37,6 +37,9 @@ struct Listening {
     connected: bool,
     ssrc_to_user: HashMap<u32, UserId>,
     segmenter: Segmenter<UserId>,
+    /// How many loud 20 ms ticks each speaker has sent since joining, for the rules that want
+    /// silence (see `rules::bells`).
+    loud: HashMap<UserId, u32>,
     /// The last join error logged, so the watchdog doesn't log the same one every 30 s.
     last_error: Option<String>,
 }
@@ -48,6 +51,7 @@ impl Default for Listening {
             connected: false,
             ssrc_to_user: HashMap::new(),
             segmenter: Segmenter::new(Limits::default()),
+            loud: HashMap::new(),
             last_error: None,
         }
     }
@@ -102,6 +106,12 @@ impl Listening {
         let frames: Vec<(UserId, &[i16])> = speaking
             .filter_map(|(ssrc, pcm)| Some((*self.ssrc_to_user.get(&ssrc)?, pcm?)))
             .collect();
+        let quiet_level = Limits::default().quiet_level;
+        for (user, pcm) in &frames {
+            if !is_quiet(pcm, quiet_level) {
+                *self.loud.entry(*user).or_default() += 1;
+            }
+        }
         self.segmenter.tick(&frames)
     }
 }
@@ -158,6 +168,12 @@ impl VoiceMonitor {
     /// The channel the bot has connected to and can hear, if any.
     pub fn hearing_in(&self, guild_id: GuildId) -> Option<ChannelId> {
         self.guild(guild_id).lock().unwrap().hearing()
+    }
+
+    /// How many loud 20 ms ticks each speaker has sent since the bot joined: what changes between
+    /// two calls is who made a sound in between.
+    pub fn loud_ticks(&self, guild_id: GuildId) -> HashMap<UserId, u32> {
+        self.guild(guild_id).lock().unwrap().loud.clone()
     }
 
     /// Someone left (or moved out of) `channel`: what they were saying is finished.
@@ -268,8 +284,7 @@ async fn join(
         call.update_state(String::new(), None::<songbird::id::ChannelId>);
     }
     let log = match manager.join(guild_id, channel).await {
-        Ok(call) => {
-            call.lock().await.mute(true).await.ok(); // it only listens
+        Ok(_) => {
             st.lock().unwrap().connected = true;
             tracing::info!(%guild_id, %channel, "monitoring voice");
             Log::new(kind::MONITOR_JOINED, json!({}))
@@ -544,5 +559,12 @@ mod tests {
         assert_eq!(heard.len(), 1);
         assert_eq!(heard[0].0, UserId::new(7));
         assert_eq!(heard[0].1.len(), 20 * 320);
+        assert_eq!(
+            l.loud,
+            HashMap::from([(UserId::new(7), 20)]),
+            "counts loud ticks"
+        );
+        l.tick([(5, Some(&[0i16; 320][..]))].into_iter());
+        assert_eq!(l.loud[&UserId::new(7)], 20, "not quiet ones");
     }
 }

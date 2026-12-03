@@ -45,4 +45,18 @@ pub const RULES: &[Rule] = &[
                  This year, to save me from tears, I'll give it to someone special.\"",
         },
     },
+    Rule {
+        id: "silent-night",
+        name: "Silent night",
+        description: "Every so often I'll ring **sleigh bells** in the VC. When they stop,                   everyone in the VC stays completely silent for **10 seconds**. Not a word, not                   a cough.",
+        from: day(3),
+        until: None,
+        punishment: Punishment {
+            kind: Kind::Timeout,
+            secs: 10,
+        },
+        check: Check::SilenceOnBells {
+            quiet_for: Duration::from_secs(10),
+        },
+    },
 ];
