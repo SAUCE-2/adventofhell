@@ -210,14 +210,22 @@ pub const RULES: &[Rule] = &[
     },
 ];
 
-/// A message's text without its mentions, custom emoji and links: `<...>` spans with no space in
-/// them, and words starting `http://` or `https://`. A `<` that isn't one stays text.
+/// A message's text without its mentions, custom emoji and links: Discord's `<@…>`, `<#…>`,
+/// `<:…>`, `<a:…>`, `<t:…>`, `</…>` and `<http…>`, and words starting `http://` or `https://`.
+/// Any other `<…>` stays text.
 fn plain_text(message: &str) -> String {
     let mut text = String::new();
     let mut markup: Option<String> = None;
     for c in message.chars() {
         match (&mut markup, c) {
-            (Some(_), '>') => markup = None,
+            (Some(m), '>') => {
+                const DISCORD: &[&str] = &["<@", "<#", "<:", "<a:", "<t:", "</", "<http"];
+                if !DISCORD.iter().any(|p| m.starts_with(p)) {
+                    text.push_str(m);
+                    text.push('>');
+                }
+                markup = None;
+            }
             (Some(m), c) if !c.is_whitespace() && c != '<' => m.push(c),
             (Some(m), c) => {
                 text.push_str(m);
@@ -278,6 +286,11 @@ mod tests {
         assert!(twelve_words(&format!("{} 🎄 <:elf:12> !", "w ".repeat(12))));
         assert!(!all_caps("🎄 1 < 2 and lowercase") && !all_caps("A <b") && !all_caps("<<b"));
         assert!(!no_full_stops("🎄 1 <2 or 3>2. and done"));
+        assert!(!all_caps("🎄 <hello.world>") && !no_full_stops("🎄 <hello.world>"));
+        assert!(!twelve_words(&format!("{} <THIRTEEN>", "w ".repeat(12))));
+        assert!(all_caps(
+            "HI <#5> <a:elf:6> <t:1700000000:R> </status:7> <https://x.y/z>"
+        ));
         assert!(no_full_stops("no stops! see https://example.com"));
         assert!(!no_full_stops("one stop.") && !no_full_stops("trailing..."));
     }
