@@ -227,9 +227,9 @@ fn pick(which: u64, lead: u64, next: u64) -> Vec<(&'static Order, &'static Lead)
     orders
 }
 
-/// Give each of `orders`, the next as soon as the one before's time is up, then judge everyone in
-/// `crowd` on what they said in time for each, even if they've left since (a mute catches up with
-/// them when they're back).
+/// Give each of `orders`, the next once the one before's time and grace are up, then judge
+/// everyone in `crowd` on what they said in time for each, even if they've left since (a mute
+/// catches up with them when they're back).
 async fn give(
     ctx: &serenity::Context,
     data: &Data,
@@ -249,7 +249,8 @@ async fn give(
     let mut rounds = Vec::new();
     for (i, &(order, lead)) in orders.iter().enumerate() {
         if i > 0 {
-            tokio::time::sleep(within).await;
+            // past the last round's grace too, so no transcript can count in both
+            tokio::time::sleep(within + TRANSCRIBE_GRACE).await;
         }
         for voice in lead.voices(order.voice) {
             play(&call, voice.into()).await?;
