@@ -4,7 +4,7 @@
 //! channel to punish them. Nobody's punished for a wrong answer, or for none.
 //!
 //! Santa's intro is the rule's sound (see [`Rule::sound`]) if there is one, or [`INTRO`]. The
-//! questions are spoken with edge-tts by `scripts/quiz-voices.sh`: add one to [`QUESTIONS`] with
+//! questions are spoken with edge-tts by `scripts/voices.sh`: add one to [`QUESTIONS`] with
 //! the next number, then run it.
 
 use std::ops::Range;
@@ -14,12 +14,11 @@ use anyhow::{Context as _, Result};
 use chrono::{DateTime, Utc};
 use poise::serenity_prelude::{self as serenity, ChannelId, GuildId, UserId};
 use serde_json::json;
-use songbird::input::{File, Input};
 
 use super::karaoke::{play, random};
 use super::{
-    Check, KEPT_AT, Rule, TRANSCRIBE_GRACE, display_name, due_crowd, heard_by, in_force,
-    punishment_for, spawn_round,
+    Check, KEPT_AT, Rule, TRANSCRIBE_GRACE, display_name, due_crowd, each_guild, heard_by,
+    judged_today, punishment_for, spawn_round,
 };
 use crate::ai::jev::noul;
 use crate::app::Data;
@@ -829,19 +828,10 @@ pub struct Pick {
 /// Ask a question in each guild once it's time and participants are in the VC. Runs every 30
 /// seconds.
 pub async fn tick(ctx: &serenity::Context, data: &Data) -> Result<()> {
-    if data.stt.is_none() || data.jev.is_none() {
-        return Ok(()); // can't hear or can't judge
-    }
-    let Some(rule) = in_force(data.today()).find(|r| matches!(r.check, Check::Quiz { .. })) else {
+    let Some(rule) = judged_today(data, |c| matches!(c, Check::Quiz { .. })) else {
         return Ok(());
     };
-    for g in data.db.guilds().await? {
-        let guild_id = GuildId::new(g as u64);
-        if let Err(e) = maybe_ask(ctx, data, guild_id, rule).await {
-            tracing::warn!(%guild_id, "Santa's quiz failed: {e:#}");
-        }
-    }
-    Ok(())
+    each_guild(data, "Santa's quiz", |g| maybe_ask(ctx, data, g, rule)).await
 }
 
 async fn maybe_ask(
@@ -890,13 +880,7 @@ async fn ask(
         .await
         .and_then(|m| m.get(guild_id))
         .context("not in voice")?;
-    let sound = rule.sound(&data.cfg.sounds_dir);
-    let intro: Input = if sound.is_file() {
-        File::new(sound).into()
-    } else {
-        INTRO.into()
-    };
-    play(&call, intro).await?;
+    play(&call, rule.sound_or(&data.cfg.sounds_dir, INTRO)).await?;
     play(&call, trivia.voice.into()).await?;
     let asked = Utc::now();
     tokio::time::sleep(answer_within + TRANSCRIBE_GRACE).await;
@@ -1100,6 +1084,7 @@ fn picked(pick: &Pick, author: UserId, pinged: &[UserId], now: Instant) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use songbird::input::Input;
     use std::collections::HashSet;
     use std::time::Duration;
 

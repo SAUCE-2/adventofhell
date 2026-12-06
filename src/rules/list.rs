@@ -80,4 +80,22 @@ pub const RULES: &[Rule] = &[
             pick_within: Duration::from_secs(5 * 60),
         },
     },
+    Rule {
+        id: "santa-says",
+        name: "Santa says",
+        description: "Every so often Santa will pop into the VC and give an **order**. If it \
+                  starts with **\"Santa says\"**, everyone in the VC does it out loud within \
+                  **10 seconds**, and saying nothing counts as not doing it. If it doesn't start \
+                  with \"Santa says\", don't you dare. Get it wrong and you're **server-muted for \
+                  30 seconds**.",
+        from: day(5),
+        until: None,
+        punishment: Punishment {
+            kind: Kind::Mute,
+            secs: 30,
+        },
+        check: Check::SantaSays {
+            within: Duration::from_secs(10),
+        },
+    },
 ];

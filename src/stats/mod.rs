@@ -60,6 +60,9 @@ pub mod kind {
     pub const QUIZ_WON: &str = "quiz_won";
     /// A quiz winner picked someone to punish: `{rule, picked, punishment, secs, punish_error}`.
     pub const QUIZ_PICK: &str = "quiz_pick";
+    /// Santa gave an order: `{rule, crowd, order, santa_says}` (`crowd`: the participants judged
+    /// on it; `santa_says`: whether it started with "Santa says").
+    pub const SANTA_SAYS: &str = "santa_says";
     /// A server mute or deafen that a punishment wanted was lifted, so it was doubled:
     /// `{mute, deafen, until}` (`mute`/`deafen`: which was lifted; `until`: kind → new end).
     pub const BYPASS: &str = "bypass";

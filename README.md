@@ -21,6 +21,7 @@ to add one). Each is posted in the rules channel on its first day.
 | 2 | 2 Dec | Once a day, with 3+ participants in the VC, the bot plays Last Christmas and secretly picks one to sing the first chorus | Server-muted for 1m |
 | 3 | 3 Dec | Every 15–60 minutes the bot rings sleigh bells in the VC; after they stop, 5 seconds to finish talking, then everyone there stays silent for 10 seconds | Timed out for 10s |
 | 4 | 4 Dec | Every 45–120 minutes Santa asks a Christmas trivia question in the VC; the first to answer it right out loud within 20 seconds has 5 minutes to ping someone in the grotto, who gets the punishment (needs the grotto channel set) | Server-muted for 30s (whoever is picked) |
+| 5 | 5 Dec | Every 30–90 minutes Santa gives an order in the VC; if it starts with "Santa says" (two in three do), everyone there does it out loud within 10 seconds, and if not, nobody may | Server-muted for 30s |
 
 ## Punishments
 
@@ -81,10 +82,10 @@ curl -fsSL https://raw.githubusercontent.com/SAUCE-2/adventofhell/main/deploy/st
 
 It runs the image from GHCR as a Podman Quadlet service, updated within 2 minutes of each merge to
 `main`. The rules' sounds aren't in the repo or image: each is `sounds/<rule number>.mp3` in the
-data volume (`2.mp3` the karaoke backing track, `3.mp3` the sleigh bells, `4.mp3` Santa's intro before each question), copied in with e.g.
+data volume (`2.mp3` the karaoke backing track, `3.mp3` the sleigh bells, `4.mp3` Santa's intro before each question, `5.mp3` his intro before each order), copied in with e.g.
 `podman cp 3.mp3 adventofhell:/data/sounds/`. A rule whose sound is missing doesn't play, except
-Santa's quiz, which falls back to its own spoken intro. The quiz questions are spoken by
-[`scripts/quiz-voices.sh`](scripts/quiz-voices.sh) into `assets/quiz/`. Elsewhere, `docker compose up -d` with a filled-in `.env` (see [`.env.example`](.env.example)).
+Santa's quiz and Santa says, which fall back to their own spoken intros. Santa's quiz questions
+and orders are spoken by [`scripts/voices.sh`](scripts/voices.sh) into `assets/`. Elsewhere, `docker compose up -d` with a filled-in `.env` (see [`.env.example`](.env.example)).
 
 Developing: `./dev.sh cargo test` builds and tests inside a toolchain image; `cargo test` works
 directly with cmake, clang and libopus installed.

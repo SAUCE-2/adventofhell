@@ -21,7 +21,7 @@ use songbird::input::{File, Input};
 use songbird::tracks::PlayMode;
 
 use super::{
-    Check, KEPT_AT, Rule, TRANSCRIBE_GRACE, broken, display_name, in_channel, in_force,
+    Check, KEPT_AT, Rule, TRANSCRIBE_GRACE, broken, display_name, each_guild, in_channel, in_force,
     post_naughty, quote,
 };
 use crate::ai::jev::noul;
@@ -53,13 +53,7 @@ pub async fn tick(ctx: &serenity::Context, data: &Data) -> Result<()> {
     }) else {
         return Ok(());
     };
-    for g in data.db.guilds().await? {
-        let guild_id = GuildId::new(g as u64);
-        if let Err(e) = maybe_start(ctx, data, guild_id, rule, lyrics).await {
-            tracing::warn!(%guild_id, "karaoke failed: {e:#}");
-        }
-    }
-    Ok(())
+    each_guild(data, "karaoke", |g| maybe_start(ctx, data, g, rule, lyrics)).await
 }
 
 async fn maybe_start(

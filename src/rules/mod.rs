@@ -6,6 +6,7 @@ pub mod bells;
 pub mod karaoke;
 pub mod list;
 pub mod quiz;
+pub mod santa_says;
 
 use std::future::Future;
 use std::ops::Range;
@@ -71,6 +72,10 @@ pub enum Check {
         answer_within: Duration,
         pick_within: Duration,
     },
+    /// Every so often Santa gives an order in the monitored VC. If it starts with "Santa says",
+    /// every participant there has to do it out loud within `within`; if not, anyone who does
+    /// gets the rule's punishment. See [`santa_says`].
+    SantaSays { within: Duration },
 }
 
 /// A day in December 2026.
@@ -86,6 +91,16 @@ impl Rule {
     /// Its sound in `sounds_dir` (see [`crate::config::Config::sounds_dir`]), if it plays one.
     pub fn sound(&self, sounds_dir: &str) -> std::path::PathBuf {
         std::path::Path::new(sounds_dir).join(format!("{}.mp3", self.number()))
+    }
+
+    /// Its sound in `sounds_dir` if it's there, or `fallback`.
+    pub fn sound_or(&self, sounds_dir: &str, fallback: &'static [u8]) -> songbird::input::Input {
+        let sound = self.sound(sounds_dir);
+        if sound.is_file() {
+            songbird::input::File::new(sound).into()
+        } else {
+            fallback.into()
+        }
     }
 
     /// Its number, counting from 1 in [`list::RULES`].
@@ -133,11 +148,12 @@ pub struct Watching {
     joined: DashMap<(GuildId, UserId), Instant>,
     /// Today's karaoke round per guild: `(day, when)`, `None` once it's started or happened.
     karaoke: DashMap<GuildId, (NaiveDate, Option<DateTime<Utc>>)>,
-    /// When each rule that interrupts the VC every so often (the sleigh bells, Santa's quiz)
+    /// When each rule that interrupts the VC every so often (the sleigh bells, Santa's quiz, Santa
+    /// says)
     /// next does, per guild and rule id. See [`due_crowd`].
     next: DashMap<(GuildId, &'static str), Instant>,
-    /// Guilds where a karaoke round, the sleigh bells' silence or Santa's quiz is on, so none of
-    /// them overlap.
+    /// Guilds where a karaoke round, the sleigh bells' silence, Santa's quiz or a Santa says order
+    /// is on, so none of them overlap.
     playing: DashSet<GuildId>,
     /// The last quiz winner per guild, while they can still pick someone.
     picks: DashMap<GuildId, quiz::Pick>,
@@ -175,6 +191,31 @@ async fn due_crowd(
     }
     data.rules.next.insert(key, after(&gap));
     Ok(Some((channel, crowd)))
+}
+
+/// Today's rule whose check `is` one, if the bot can hear and judge it, so nobody's punished for
+/// the bot's sake.
+fn judged_today(data: &Data, is: impl Fn(&Check) -> bool) -> Option<&'static Rule> {
+    if data.stt.is_none() || data.jev.is_none() {
+        return None;
+    }
+    in_force(data.today()).find(|r| is(&r.check))
+}
+
+/// Run `f` for every guild, logging any it fails for as `what` failing, so one guild's failure
+/// doesn't stop the rest.
+async fn each_guild<F: Future<Output = Result<()>>>(
+    data: &Data,
+    what: &str,
+    f: impl Fn(GuildId) -> F,
+) -> Result<()> {
+    for g in data.db.guilds().await? {
+        let guild_id = GuildId::new(g as u64);
+        if let Err(e) = f(guild_id).await {
+            tracing::warn!(%guild_id, "{what} failed: {e:#}");
+        }
+    }
+    Ok(())
 }
 
 /// Run `round` of `rule` in the background, then free the guild for the next (see
@@ -309,9 +350,6 @@ async fn said_on_join(
         let why = format!("didn't say a word within {secs}s of joining the VC.");
         return broken(ctx, data, guild_id, user, rule, &why).await;
     }
-    let Some(jev) = &data.jev else {
-        return Ok(());
-    };
     let said: Vec<_> = lines
         .iter()
         .map(|(said, at)| json!({ "said": said, "at": at }))
@@ -322,16 +360,8 @@ async fn said_on_join(
         "said_since_joining": said,
     });
     let question = say_on_join_question(within, what);
-    let score = match jev.ask(state, [("kept", question)], vec![]).await {
-        Ok(a) => a.noul("kept")?,
-        Err(e) => {
-            let log = Log::new(
-                kind::RULE_CHECK_FAILED,
-                json!({ "rule": rule.id, "error": format!("{e:#}") }),
-            );
-            stats::record(data, guild_id, log.user(user)).await;
-            return Ok(());
-        }
+    let Some(score) = jev_score(data, guild_id, user, rule, state, question).await? else {
+        return Ok(());
     };
     let heard: Vec<&str> = lines.iter().map(|(s, _)| s.as_str()).collect();
     if score >= KEPT_AT {
@@ -347,6 +377,32 @@ async fn said_on_join(
         quote(&heard.join("\n"))
     );
     broken(ctx, data, guild_id, user, rule, &why).await
+}
+
+/// Jev's answer to `question` about what `user` said (`state`), or `None` if there's no Jev or it
+/// failed, which is logged, so nobody's punished for that.
+async fn jev_score(
+    data: &Data,
+    guild_id: GuildId,
+    user: UserId,
+    rule: &Rule,
+    state: serde_json::Value,
+    question: crate::ai::jev::Question,
+) -> Result<Option<f32>> {
+    let Some(jev) = &data.jev else {
+        return Ok(None);
+    };
+    match jev.ask(state, [("kept", question)], vec![]).await {
+        Ok(a) => Ok(Some(a.noul("kept")?)),
+        Err(e) => {
+            let log = Log::new(
+                kind::RULE_CHECK_FAILED,
+                json!({ "rule": rule.id, "error": format!("{e:#}") }),
+            );
+            stats::record(data, guild_id, log.user(user)).await;
+            Ok(None)
+        }
+    }
 }
 
 /// The `(text, at)` lines heard by `end`, so whoever's judged last gets no extra time.
