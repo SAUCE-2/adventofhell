@@ -12,7 +12,7 @@ use serde_json::json;
 use songbird::input::File;
 
 use super::karaoke::play;
-use super::{Check, Rule, broken, due_crowd, in_force, spawn_round};
+use super::{Check, Rule, broken, due_crowd, each_guild, in_force, spawn_round};
 use crate::app::Data;
 use crate::stats::{self, Log, kind};
 use crate::voice::segmenter::Limits;
@@ -28,13 +28,7 @@ pub async fn tick(ctx: &serenity::Context, data: &Data) -> Result<()> {
     else {
         return Ok(());
     };
-    for g in data.db.guilds().await? {
-        let guild_id = GuildId::new(g as u64);
-        if let Err(e) = maybe_ring(ctx, data, guild_id, rule).await {
-            tracing::warn!(%guild_id, "sleigh bells failed: {e:#}");
-        }
-    }
-    Ok(())
+    each_guild(data, "sleigh bells", |g| maybe_ring(ctx, data, g, rule)).await
 }
 
 async fn maybe_ring(
