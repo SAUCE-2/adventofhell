@@ -97,10 +97,27 @@ async fn set(
         .db
         .set_punishment(guild_id.get(), r.id, Some(p))
         .await?;
-    let text = format!("Break rule {} ({}) and you're {p}.", r.number(), r.name);
+    let text = format!(
+        "Break rule {} ({}) and you're {p}.{}",
+        r.number(),
+        r.name,
+        post_note(ctx, r).await?
+    );
     ctx.send(CreateReply::default().content(text).ephemeral(true))
         .await?;
     Ok(())
+}
+
+/// Update the rule's post in the rules channel, and say if it couldn't be.
+async fn post_note(ctx: Ctx<'_>, r: &rules::Rule) -> Result<&'static str> {
+    let guild_id = ctx.guild_id().context("use this in a server")?;
+    let updated = rules::update_post(ctx.serenity_context(), ctx.data(), guild_id, r).await?;
+    let posted = r.in_force(ctx.data().today());
+    Ok(if updated || !posted {
+        ""
+    } else {
+        " (Couldn't update its post in the rules channel.)"
+    })
 }
 
 /// Put a rule's punishment back to its default.
@@ -118,10 +135,11 @@ async fn reset(
         .set_punishment(guild_id.get(), r.id, None)
         .await?;
     let text = format!(
-        "Back to the default: break rule {} ({}) and you're {}.",
+        "Back to the default: break rule {} ({}) and you're {}.{}",
         r.number(),
         r.name,
-        r.punishment
+        r.punishment,
+        post_note(ctx, r).await?
     );
     ctx.send(CreateReply::default().content(text).ephemeral(true))
         .await?;

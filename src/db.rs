@@ -330,6 +330,34 @@ impl Db {
         Ok(())
     }
 
+    /// Remember the message a rule was posted in, so it can be edited later.
+    pub async fn set_rule_message(
+        &self,
+        guild_id: u64,
+        rule_id: &str,
+        message_id: u64,
+    ) -> Result<()> {
+        sqlx::query("UPDATE announced_rules SET message_id = ? WHERE guild_id = ? AND rule_id = ?")
+            .bind(message_id as i64)
+            .bind(guild_id as i64)
+            .bind(rule_id)
+            .execute(&self.0)
+            .await?;
+        Ok(())
+    }
+
+    /// The message a rule was posted in, if it was and we know which.
+    pub async fn rule_message(&self, guild_id: u64, rule_id: &str) -> Result<Option<u64>> {
+        let id: Option<Option<i64>> = sqlx::query_scalar(
+            "SELECT message_id FROM announced_rules WHERE guild_id = ? AND rule_id = ?",
+        )
+        .bind(guild_id as i64)
+        .bind(rule_id)
+        .fetch_optional(&self.0)
+        .await?;
+        Ok(id.flatten().map(|i| i as u64))
+    }
+
     pub async fn unmark_announced(&self, guild_id: u64, rule_id: &str) -> Result<()> {
         sqlx::query("DELETE FROM announced_rules WHERE guild_id = ? AND rule_id = ?")
             .bind(guild_id as i64)
@@ -441,6 +469,10 @@ mod tests {
         assert!(db.mark_announced(2, "r").await.unwrap());
         db.unmark_announced(1, "r").await.unwrap();
         assert!(db.mark_announced(1, "r").await.unwrap());
+        assert_eq!(db.rule_message(1, "r").await.unwrap(), None);
+        db.set_rule_message(1, "r", 42).await.unwrap();
+        assert_eq!(db.rule_message(1, "r").await.unwrap(), Some(42));
+        assert_eq!(db.rule_message(2, "r").await.unwrap(), None, "per guild");
         db.clear_announced(1).await.unwrap();
         assert!(db.mark_announced(1, "r").await.unwrap(), "cleared");
         assert!(
