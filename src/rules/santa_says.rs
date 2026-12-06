@@ -29,7 +29,7 @@ use crate::db;
 use crate::stats::{self, Log, kind};
 
 /// Minutes between one order and the next, picked at random so nobody can see it coming.
-const GAP_MINS: Range<u64> = 30..91;
+const GAP_MINS: Range<u64> = 45..121;
 
 /// One in this many orders leaves out "Santa says". The rest have it, as in the playground game:
 /// everyone gets into the habit of doing as they're told, and the odd trap catches them out.

@@ -28,7 +28,7 @@ use crate::punish::{self, fmt_secs};
 use crate::stats::{self, Log, kind};
 
 /// Minutes between one question and the next, picked at random so nobody can see it coming.
-const GAP_MINS: Range<u64> = 45..120;
+const GAP_MINS: Range<u64> = 60..151;
 
 /// One question, with what counts as the right answer and Santa asking it.
 pub struct Trivia {
