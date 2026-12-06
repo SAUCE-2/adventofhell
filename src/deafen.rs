@@ -86,6 +86,7 @@ async fn on_deafened(ctx: &serenity::Context, data: &Data, guild_id: GuildId) ->
         kind: Kind::Timeout,
         secs: DEAFEN_TIMEOUT_SECS,
     };
+    let p = punish::against(data, guild_id, culprit, p).await;
     punish::punish(ctx, data, guild_id, culprit, p, "deafened the bot").await?;
     Ok(())
 }

@@ -88,6 +88,27 @@ pub fn fmt_secs(secs: u64) -> String {
     }
 }
 
+/// `p`, half as long again if they're `shamed` (see [`crate::rules::hot_potato`]).
+pub fn stretched(p: Punishment, shamed: bool) -> Punishment {
+    if !shamed {
+        return p;
+    }
+    Punishment {
+        secs: p.secs * 3 / 2,
+        ..p
+    }
+}
+
+/// `p` as `user` gets it: [`stretched`] while they're shamed.
+pub async fn against(data: &Data, guild_id: GuildId, user: UserId, p: Punishment) -> Punishment {
+    let shamed = data.db.shamed(guild_id.get(), user.get(), Utc::now()).await;
+    let shamed = shamed.unwrap_or_else(|e| {
+        tracing::warn!(%guild_id, %user, "couldn't tell if they're shamed: {e:#}");
+        false
+    });
+    stretched(p, shamed)
+}
+
 /// Punish `user`. `reason` goes in the activity log.
 pub async fn punish(
     ctx: &serenity::Context,
@@ -372,6 +393,18 @@ mod tests {
         assert_eq!(p(Kind::Deafen, 3690), "server-deafened for 1h 1m 30s");
         assert_eq!(p(Kind::Disconnect, 99), "disconnected from VC");
         assert_eq!(fmt_secs(0), "0s");
+    }
+
+    #[test]
+    fn shame_makes_it_half_as_long_again() {
+        let p = |kind, secs| Punishment { kind, secs };
+        assert_eq!(stretched(p(Kind::Timeout, 60), true), p(Kind::Timeout, 90));
+        assert_eq!(stretched(p(Kind::Mute, 30), true), p(Kind::Mute, 45));
+        assert_eq!(stretched(p(Kind::Mute, 30), false), p(Kind::Mute, 30));
+        assert_eq!(
+            stretched(p(Kind::Disconnect, 0), true),
+            p(Kind::Disconnect, 0)
+        );
     }
 
     #[test]

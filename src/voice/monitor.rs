@@ -385,6 +385,9 @@ async fn on_heard(ctx: &serenity::Context, data: &Data, h: Heard) -> Result<()> 
     .channel(h.channel)
     .participant(Some(true));
     stats::record(data, h.guild_id, log).await;
+    if let Err(e) = crate::rules::hot_potato::on_heard(ctx, data, h.guild_id, h.user, &text).await {
+        tracing::warn!(guild_id = %h.guild_id, "hot potato failed: {e:#}");
+    }
     Ok(())
 }
 

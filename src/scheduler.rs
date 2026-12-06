@@ -21,6 +21,16 @@ pub fn spawn_loops(ctx: serenity::Context, data: Data) {
         async move { rules::announce(&c, &d).await }
     }));
     let (c, d) = (ctx.clone(), data.clone());
+    tokio::spawn(every(Duration::from_secs(60), move || {
+        let (c, d) = (c.clone(), d.clone());
+        async move { rules::hot_potato::unshame(&c, &d).await }
+    }));
+    let (c, d) = (ctx.clone(), data.clone());
+    tokio::spawn(every(Duration::from_secs(30), move || {
+        let (c, d) = (c.clone(), d.clone());
+        async move { rules::hot_potato::tick(&c, &d).await }
+    }));
+    let (c, d) = (ctx.clone(), data.clone());
     tokio::spawn(every(Duration::from_secs(30), move || {
         let (c, d) = (c.clone(), d.clone());
         async move { rules::karaoke::tick(&c, &d).await }

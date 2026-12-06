@@ -32,6 +32,7 @@ pub struct Facts {
     pub rules: Setting<()>,
     pub naughty: Setting<()>,
     pub grotto: Setting<()>,
+    pub shame: Setting<()>,
     /// `None` if the bot's own member couldn't be looked up.
     pub bot_is_admin: Option<bool>,
     pub jev: bool,
@@ -55,6 +56,13 @@ pub fn checklist(f: &Facts) -> Vec<String> {
             )),
             Setting::Present(()) => {}
         }
+    }
+    match f.shame {
+        Setting::Unset => out.push("No shame role → `/hell setup` makes one".into()),
+        Setting::Deleted => {
+            out.push("The shame role was deleted → `/hell setup` makes a new one".into())
+        }
+        Setting::Present(()) => {}
     }
     let fix_role = "`/hell setup role:@Role`";
     match f.role {
@@ -107,14 +115,18 @@ pub async fn problems(
         };
         let channel = |id: i64| g.channels.get(&ChannelId::new(id as u64)).map(|c| c.kind);
         let exists = |id: Option<i64>| Setting::of(id, |c| channel(c).map(|_| ()));
-        Facts {
-            role: Setting::of(gcfg.participant_role_id, |r| {
+        let role = |id: Option<i64>| {
+            Setting::of(id, |r| {
                 g.roles.contains_key(&RoleId::new(r as u64)).then_some(())
-            }),
+            })
+        };
+        Facts {
+            role: role(gcfg.participant_role_id),
             voice: Setting::of(gcfg.voice_channel_id, channel),
             rules: exists(gcfg.rules_channel_id),
             naughty: exists(gcfg.naughty_channel_id),
             grotto: exists(gcfg.grotto_channel_id),
+            shame: role(gcfg.shame_role_id),
             bot_is_admin: bot_member.map(|m| g.member_permissions(&m).administrator()),
             jev: data.jev.is_some(),
             whisper: data.stt.is_some(),
@@ -218,6 +230,7 @@ mod tests {
             rules: Setting::Present(()),
             naughty: Setting::Present(()),
             grotto: Setting::Present(()),
+            shame: Setting::Present(()),
             bot_is_admin: Some(true),
             jev: true,
             whisper: true,
@@ -261,6 +274,8 @@ mod tests {
                 .starts_with("The naughty list channel was deleted")
         );
         assert!(one(|f| f.grotto = Setting::Unset).contains("grotto_channel:#channel"));
+        assert!(one(|f| f.shame = Setting::Unset).starts_with("No shame role → `/hell setup`"));
+        assert!(one(|f| f.shame = Setting::Deleted).starts_with("The shame role was deleted"));
         assert!(one(|f| f.voice = Setting::Unset).starts_with("No voice channel"));
         assert!(one(|f| f.voice = Setting::Deleted).starts_with("The voice channel was deleted"));
         assert!(
