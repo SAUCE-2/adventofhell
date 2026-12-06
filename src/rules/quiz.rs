@@ -844,7 +844,7 @@ async fn maybe_ask(
         return Ok(()); // nowhere for the winner to pick
     };
     let grotto = ChannelId::new(grotto as u64);
-    let Some((channel, crowd)) = due_crowd(ctx, data, guild_id, rule, GAP_MINS).await? else {
+    let Some((channel, crowd)) = due_crowd(ctx, data, guild_id, rule, GAP_MINS, 1).await? else {
         return Ok(());
     };
     let trivia = &QUESTIONS[random() as usize % QUESTIONS.len()];
