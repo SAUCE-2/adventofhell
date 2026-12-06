@@ -87,7 +87,8 @@ pub const RULES: &[Rule] = &[
         description: "Every so often Santa will pop into the VC and give an **order**. If it \
                   starts with **\"Santa says\"**, everyone in the VC does it out loud within \
                   **10 seconds**, and saying nothing counts as not doing it. If it doesn't start \
-                  with \"Santa says\", don't you dare.",
+                  with \"Santa says\", don't you dare. Santa is a trickster, so listen \
+                  carefully: only those exact words, first, count.",
         from: day(5),
         until: None,
         punishment: Punishment {
