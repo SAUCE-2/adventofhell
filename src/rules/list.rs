@@ -98,4 +98,36 @@ pub const RULES: &[Rule] = &[
             within: Duration::from_secs(10),
         },
     },
+    Rule {
+        id: "mistletoe",
+        name: "Under the mistletoe",
+        description: "Every so often I'll hang **mistletoe** over two of you in the VC and ping \
+                  you both in the VC's chat. You each have **30 seconds** to say something \
+                  **genuinely nice** to the other, out loud. Sarcasm doesn't count.",
+        from: day(6),
+        until: None,
+        punishment: Punishment {
+            kind: Kind::Timeout,
+            secs: 60,
+        },
+        check: Check::Mistletoe {
+            within: Duration::from_secs(30),
+        },
+    },
+    Rule {
+        id: "merry-christmas-goodbye",
+        name: "Merry Christmas, goodbye",
+        description: "Every time you leave the VC, say **\"Merry Christmas\"** in the 30 seconds \
+                  before you go.",
+        from: day(7),
+        until: None,
+        punishment: Punishment {
+            kind: Kind::Timeout,
+            secs: 5 * 60,
+        },
+        check: Check::SayOnLeave {
+            within: Duration::from_secs(30),
+            what: "\"Merry Christmas\"",
+        },
+    },
 ];

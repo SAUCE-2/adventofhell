@@ -37,7 +37,7 @@ async fn maybe_ring(
     guild_id: GuildId,
     rule: &'static Rule,
 ) -> Result<()> {
-    let Some((channel, crowd)) = due_crowd(ctx, data, guild_id, rule, GAP_MINS).await? else {
+    let Some((channel, crowd)) = due_crowd(ctx, data, guild_id, rule, GAP_MINS, 1).await? else {
         return Ok(());
     };
     let log = Log::new(kind::BELLS, json!({ "rule": rule.id, "crowd": crowd }));

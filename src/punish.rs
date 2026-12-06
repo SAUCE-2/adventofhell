@@ -104,7 +104,12 @@ pub async fn punish(
     .user(user);
     stats::record(data, guild_id, log).await;
     if p.kind == Kind::Disconnect {
-        guild_id.disconnect_member(ctx, user).await?;
+        data.rules.kicked.insert((guild_id, user)); // so leaving isn't judged
+        let kicked = guild_id.disconnect_member(ctx, user).await;
+        if kicked.is_err() {
+            data.rules.kicked.remove(&(guild_id, user));
+        }
+        kicked?;
         return Ok(());
     }
     let until = Utc::now() + Duration::from_secs(p.secs);

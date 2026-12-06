@@ -1,6 +1,6 @@
 //! Routes Discord events: everything is logged, punishments are enforced, the voice monitor is
-//! kept in its channel, joining it starts the rules about joining, and whoever deafens the bot is
-//! timed out.
+//! kept in its channel, joining or leaving it starts the rules about that, and whoever deafens the
+//! bot is timed out.
 
 use anyhow::Result;
 use poise::serenity_prelude::{self as serenity, ChannelId, FullEvent, GuildId, VoiceState};
@@ -84,21 +84,37 @@ async fn on_voice(
     if let Some(ch) = old_ch {
         data.monitor.user_left(guild_id, new.user_id, ch);
     }
+    // Before the bot might leave an empty VC below, while it can still say it heard them.
+    let left = on_left(ctx, data, guild_id, new, old_ch).await;
     // Someone came or went: make sure the bot's still in the monitored channel.
     let (c, d) = (ctx.clone(), data.clone());
     tokio::spawn(async move { monitor::ensure(&c, &d, guild_id).await });
-    let Some(joined) = new.channel_id else {
-        return Ok(());
-    };
-    let monitored = data
-        .db
-        .guild(guild_id.get())
-        .await?
-        .voice_channel_id
-        .map(|c| ChannelId::new(c as u64));
-    let roles = new.member.as_ref().map(|m| m.roles.as_slice());
-    if monitored == Some(joined) && is_participant(ctx, data, guild_id, new.user_id, roles).await? {
+    let monitored_participant = left?;
+    if let Some(joined) = new.channel_id.filter(|&c| monitored_participant == Some(c)) {
         rules::on_join(ctx, data, guild_id, new.user_id, joined);
     }
     Ok(())
+}
+
+/// Check the rules about leaving if a participant left the monitored channel (`old_ch`).
+/// Returns the monitored channel if they're a participant, for the rules about joining it.
+async fn on_left(
+    ctx: &serenity::Context,
+    data: &Data,
+    guild_id: GuildId,
+    new: &VoiceState,
+    old_ch: Option<ChannelId>,
+) -> Result<Option<ChannelId>> {
+    let Some(monitored) = data.db.guild(guild_id.get()).await?.voice_channel_id else {
+        return Ok(None);
+    };
+    let monitored = ChannelId::new(monitored as u64);
+    let roles = new.member.as_ref().map(|m| m.roles.as_slice());
+    if !is_participant(ctx, data, guild_id, new.user_id, roles).await? {
+        return Ok(None);
+    }
+    if old_ch == Some(monitored) {
+        rules::on_leave(ctx, data, guild_id, new.user_id, monitored).await?;
+    }
+    Ok(Some(monitored))
 }
