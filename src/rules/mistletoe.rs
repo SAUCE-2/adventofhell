@@ -21,7 +21,7 @@ use crate::punish::fmt_secs;
 use crate::stats::{self, Log, kind};
 
 /// Minutes between one hanging and the next, picked at random so nobody can see it coming.
-const GAP_MINS: Range<u64> = 30..91;
+const GAP_MINS: Range<u64> = 45..121;
 
 /// "Ho ho ho! Look who's under the mistletoe! Check the chat, then say something nice to each
 /// other." Generated once with edge-tts (en-GB-RyanNeural, as `scripts/quiz-voices.sh` does).

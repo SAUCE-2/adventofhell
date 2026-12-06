@@ -18,7 +18,7 @@ use crate::stats::{self, Log, kind};
 use crate::voice::segmenter::Limits;
 
 /// Minutes between one ring and the next, picked at random so nobody can see it coming.
-const GAP_MINS: Range<u64> = 15..61;
+const GAP_MINS: Range<u64> = 30..91;
 
 /// Ring the bells in each guild once it's time and participants are in the VC. Runs every 30
 /// seconds.
