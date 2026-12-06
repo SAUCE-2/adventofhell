@@ -2,7 +2,8 @@
 //! it starts and its default punishment, and a [`Check`] saying how it's judged. If no `Check`
 //! fits, add a variant to it in `mod.rs` and handle it there. Rules stack: once one starts, it
 //! stays in force until its `until` day (inclusive), or to the end if that's `None`. A rule is
-//! posted in the rules channel on its first day. Never change a rule's `id`: admins' chosen
+//! posted in the rules channel on its first day, with its punishment shown apart from the
+//! description, so never say the punishment in the description: admins can change it. Never change a rule's `id`: admins' chosen
 //! punishments and the activity log refer to it.
 
 use std::time::Duration;
@@ -67,8 +68,8 @@ pub const RULES: &[Rule] = &[
         name: "Santa's quiz",
         description: "Santa's watching. Every so often he'll pop into the VC with a **Christmas \
                   trivia question**. The first of you to shout the right answer within **20 \
-                  seconds** gets **5 minutes** to ping someone in the grotto, and they're \
-                  **server-muted for 30 seconds**. Choose wisely.",
+                  seconds** gets **5 minutes** to ping someone in the grotto, and they get the punishment. \
+                  Choose wisely.",
         from: day(4),
         until: None,
         punishment: Punishment {
@@ -86,8 +87,7 @@ pub const RULES: &[Rule] = &[
         description: "Every so often Santa will pop into the VC and give an **order**. If it \
                   starts with **\"Santa says\"**, everyone in the VC does it out loud within \
                   **10 seconds**, and saying nothing counts as not doing it. If it doesn't start \
-                  with \"Santa says\", don't you dare. Get it wrong and you're **server-muted for \
-                  30 seconds**.",
+                  with \"Santa says\", don't you dare.",
         from: day(5),
         until: None,
         punishment: Punishment {

@@ -563,14 +563,21 @@ pub async fn post_naughty(
     Ok(())
 }
 
-/// What the rules channel says on a rule's first day.
-fn announcement(rule: &Rule) -> String {
-    format!(
-        "📜 **Rule {}: {}**\n{}",
-        rule.number(),
-        rule.name,
-        rule.description
-    )
+/// A rule's post in the rules channel: what it is, and what breaking it does in this server.
+fn rule_embed(rule: &Rule, p: Punishment) -> serenity::CreateEmbed {
+    let p = p.to_string();
+    let mut chars = p.chars();
+    let p: String = chars
+        .next()
+        .into_iter()
+        .flat_map(char::to_uppercase)
+        .chain(chars)
+        .collect();
+    serenity::CreateEmbed::new()
+        .title(format!("📜 Rule {}: {}", rule.number(), rule.name))
+        .description(rule.description)
+        .field("Punishment", p, false)
+        .colour(0xc0392b)
 }
 
 /// Post every rule in force that each guild's rules channel hasn't had yet. Runs every minute.
@@ -585,19 +592,52 @@ pub async fn announce(ctx: &serenity::Context, data: &Data) -> Result<()> {
             if !data.db.mark_announced(guild_id.get(), rule.id).await? {
                 continue;
             }
+            let p = punishment_for(data, guild_id, rule).await;
             let msg = serenity::CreateMessage::new()
-                .content(announcement(rule))
+                .embed(rule_embed(rule, p))
                 .allowed_mentions(serenity::CreateAllowedMentions::new());
-            if let Err(e) = ChannelId::new(ch as u64).send_message(ctx, msg).await {
-                tracing::warn!(%guild_id, rule = rule.id, "announcing failed: {e}");
-                data.db.unmark_announced(guild_id.get(), rule.id).await?; // try again next time
-            } else {
-                let log = Log::new(kind::RULE_ANNOUNCED, json!({ "rule": rule.id }));
-                stats::record(data, guild_id, log.channel(ChannelId::new(ch as u64))).await;
+            match ChannelId::new(ch as u64).send_message(ctx, msg).await {
+                Err(e) => {
+                    tracing::warn!(%guild_id, rule = rule.id, "announcing failed: {e}");
+                    data.db.unmark_announced(guild_id.get(), rule.id).await?; // try again next time
+                }
+                Ok(sent) => {
+                    data.db
+                        .set_rule_message(guild_id.get(), rule.id, sent.id.get())
+                        .await?;
+                    let log = Log::new(kind::RULE_ANNOUNCED, json!({ "rule": rule.id }));
+                    stats::record(data, guild_id, log.channel(ChannelId::new(ch as u64))).await;
+                }
             }
         }
     }
     Ok(())
+}
+
+/// Edit a rule's post in the rules channel to show its current punishment. Returns false if it
+/// hasn't been posted yet (it'll show the punishment when it is) or the post is gone.
+pub async fn update_post(
+    ctx: &serenity::Context,
+    data: &Data,
+    guild_id: GuildId,
+    rule: &Rule,
+) -> Result<bool> {
+    let (Some(ch), Some(msg)) = (
+        data.db.guild(guild_id.get()).await?.rules_channel_id,
+        data.db.rule_message(guild_id.get(), rule.id).await?,
+    ) else {
+        return Ok(false);
+    };
+    let p = punishment_for(data, guild_id, rule).await;
+    let edit = serenity::EditMessage::new().embed(rule_embed(rule, p));
+    if let Err(e) = ChannelId::new(ch as u64)
+        .edit_message(ctx, serenity::MessageId::new(msg), edit)
+        .await
+    {
+        tracing::warn!(%guild_id, rule = rule.id, "editing the rule's post failed: {e}");
+        return Ok(false);
+    }
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -665,6 +705,14 @@ mod tests {
                 r.id
             );
             assert!(r.description.len() < 1500, "{} is too long to post", r.id);
+            let said = r.description.to_lowercase();
+            for word in ["timed out", "timeout", "muted", "deafened", "disconnected"] {
+                assert!(
+                    !said.contains(word),
+                    "{} names a punishment; its post shows the current one",
+                    r.id
+                );
+            }
             assert!(
                 !r.description.contains("  "),
                 "{} has a run of spaces",
@@ -715,10 +763,11 @@ mod tests {
             naughty_post(UserId::new(7), rule, "didn't.", p),
             "🎄 <@7> broke **Rule 1: Jingle all the way**: didn't.\n→ timed out for 1m."
         );
-        assert_eq!(
-            announcement(rule),
-            format!("📜 **Rule 1: Jingle all the way**\n{}", rule.description)
-        );
+        let embed = serde_json::to_value(rule_embed(rule, p)).unwrap();
+        assert_eq!(embed["title"], "📜 Rule 1: Jingle all the way");
+        assert_eq!(embed["description"], rule.description);
+        assert_eq!(embed["fields"][0]["name"], "Punishment");
+        assert_eq!(embed["fields"][0]["value"], "Timed out for 1m");
     }
 
     #[test]
