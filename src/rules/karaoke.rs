@@ -63,44 +63,12 @@ async fn maybe_start(
     rule: &'static Rule,
     lyrics: &'static str,
 ) -> Result<()> {
-    let config = data.db.guild(guild_id.get()).await?;
-    let Some(channel) = config.voice_channel_id.map(|c| ChannelId::new(c as u64)) else {
+    let Some((channel, free)) = due_today(ctx, data, guild_id, rule, kind::KARAOKE).await? else {
         return Ok(());
     };
-    let today = data.today();
-    let planned = data.rules.karaoke.get(&guild_id).map(|p| *p);
-    let at = match planned {
-        Some((day, at)) if day == today => at,
-        _ => {
-            let at = if data
-                .db
-                .logged_on(guild_id.get(), kind::KARAOKE, today)
-                .await?
-            {
-                None // already happened today, before a restart
-            } else {
-                Some(pick_time(data, guild_id, channel, today).await?)
-            };
-            data.rules.karaoke.insert(guild_id, (today, at));
-            at
-        }
-    };
-    if at.is_none_or(|at| Utc::now() < at) || data.monitor.listening_in(guild_id) != Some(channel) {
-        return Ok(());
-    }
-    let free = free_crowd(ctx, data, guild_id, channel, config.participant_role_id).await?;
-    if free.len() < MIN_CROWD || !data.rules.playing.insert(guild_id) {
-        return Ok(()); // too few, or the sleigh bells are ringing
-    }
     let singer = free[random() as usize % free.len()];
     let log = Log::new(kind::KARAOKE, json!({ "rule": rule.id, "crowd": free }));
-    // Not stats::record, which swallows errors: this entry is what stops a second round today.
-    let log = log.user(singer).channel(channel);
-    if let Err(e) = data.db.log_activity(guild_id.get(), &log, today).await {
-        data.rules.playing.remove(&guild_id);
-        return Err(e);
-    }
-    data.rules.karaoke.insert(guild_id, (today, None));
+    started_today(data, guild_id, rule, log.user(singer).channel(channel)).await?;
     let (ctx, data) = (ctx.clone(), data.clone());
     tokio::spawn(async move {
         let result = round(&ctx, &data, guild_id, channel, singer, rule, lyrics).await;
@@ -114,6 +82,80 @@ async fn maybe_start(
             stats::record(&data, guild_id, log.user(singer)).await;
         }
     });
+    Ok(())
+}
+
+/// The monitored VC and the free participants in it, once it's time for today's round of `rule`
+/// (see the module docs), at least [`MIN_CROWD`] are there and nothing else is on. Then the guild
+/// is marked as playing, and the round must be logged with [`started_today`]. `log_kind` is what
+/// that logs, so a restart doesn't bring a second round.
+pub(super) async fn due_today(
+    ctx: &serenity::Context,
+    data: &Data,
+    guild_id: GuildId,
+    rule: &'static Rule,
+    log_kind: &str,
+) -> Result<Option<(ChannelId, Vec<UserId>)>> {
+    let config = data.db.guild(guild_id.get()).await?;
+    let Some(channel) = config.voice_channel_id.map(|c| ChannelId::new(c as u64)) else {
+        return Ok(None);
+    };
+    let at = planned(data, guild_id, channel, rule, log_kind).await?;
+    if at.is_none_or(|at| Utc::now() < at) || data.monitor.listening_in(guild_id) != Some(channel) {
+        return Ok(None);
+    }
+    let free = free_crowd(ctx, data, guild_id, channel, config.participant_role_id).await?;
+    if free.len() < MIN_CROWD || !data.rules.playing.insert(guild_id) {
+        return Ok(None); // too few, or the sleigh bells are ringing
+    }
+    Ok(Some((channel, free)))
+}
+
+/// When today's round of `rule` can start, planned on the first look each day; `None` once it has
+/// (logged as `log_kind`).
+async fn planned(
+    data: &Data,
+    guild_id: GuildId,
+    channel: ChannelId,
+    rule: &'static Rule,
+    log_kind: &str,
+) -> Result<Option<DateTime<Utc>>> {
+    let today = data.today();
+    let key = (guild_id, rule.id);
+    if let Some((day, at)) = data.rules.daily.get(&key).map(|p| *p)
+        && day == today
+    {
+        return Ok(at);
+    }
+    let at = if data.db.logged_on(guild_id.get(), log_kind, today).await? {
+        None // already happened today, before a restart
+    } else {
+        Some(pick_time(data, guild_id, channel, today).await?)
+    };
+    data.rules.daily.insert(key, (today, at));
+    Ok(at)
+}
+
+/// Log the start of today's round of `rule` (from [`due_today`]) as `log`, so there's no second
+/// one, or free the guild again if that fails.
+pub(super) async fn started_today(
+    data: &Data,
+    guild_id: GuildId,
+    rule: &'static Rule,
+    log: Log,
+) -> Result<()> {
+    // Not stats::record, which swallows errors: this entry is what stops a second round today.
+    if let Err(e) = data
+        .db
+        .log_activity(guild_id.get(), &log, data.today())
+        .await
+    {
+        data.rules.playing.remove(&guild_id);
+        return Err(e);
+    }
+    data.rules
+        .daily
+        .insert((guild_id, rule.id), (data.today(), None));
     Ok(())
 }
 

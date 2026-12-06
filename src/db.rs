@@ -18,6 +18,8 @@ pub struct GuildConfig {
     pub rules_channel_id: Option<i64>,
     pub naughty_channel_id: Option<i64>,
     pub grotto_channel_id: Option<i64>,
+    /// Whoever's left holding the hot potato gets it for a while; their punishments last longer.
+    pub shame_role_id: Option<i64>,
     pub last_setup_hash: Option<String>,
 }
 
@@ -29,6 +31,7 @@ pub struct SetupChanges {
     pub rules_channel: Option<u64>,
     pub naughty_channel: Option<u64>,
     pub grotto_channel: Option<u64>,
+    pub shame_role: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
@@ -85,7 +88,7 @@ impl Db {
     pub async fn guild(&self, guild_id: u64) -> Result<GuildConfig> {
         let row = sqlx::query_as::<_, GuildConfig>(
             "SELECT participant_role_id, voice_channel_id, rules_channel_id, naughty_channel_id,
-                    grotto_channel_id, last_setup_hash
+                    grotto_channel_id, shame_role_id, last_setup_hash
              FROM guild_config WHERE guild_id = ?",
         )
         .bind(guild_id as i64)
@@ -116,14 +119,15 @@ impl Db {
         let id = |v: Option<u64>| v.map(|v| v as i64);
         sqlx::query(
             "INSERT INTO guild_config (guild_id, participant_role_id, voice_channel_id,
-                 rules_channel_id, naughty_channel_id, grotto_channel_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 rules_channel_id, naughty_channel_id, grotto_channel_id, shame_role_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT (guild_id) DO UPDATE SET
                  participant_role_id = COALESCE(excluded.participant_role_id, participant_role_id),
                  voice_channel_id = COALESCE(excluded.voice_channel_id, voice_channel_id),
                  rules_channel_id = COALESCE(excluded.rules_channel_id, rules_channel_id),
                  naughty_channel_id = COALESCE(excluded.naughty_channel_id, naughty_channel_id),
-                 grotto_channel_id = COALESCE(excluded.grotto_channel_id, grotto_channel_id)",
+                 grotto_channel_id = COALESCE(excluded.grotto_channel_id, grotto_channel_id),
+                 shame_role_id = COALESCE(excluded.shame_role_id, shame_role_id)",
         )
         .bind(guild_id as i64)
         .bind(id(c.participant_role))
@@ -131,6 +135,7 @@ impl Db {
         .bind(id(c.rules_channel))
         .bind(id(c.naughty_channel))
         .bind(id(c.grotto_channel))
+        .bind(id(c.shame_role))
         .execute(&self.0)
         .await?;
         Ok(())
@@ -145,6 +150,54 @@ impl Db {
         .bind(hash)
         .execute(&self.0)
         .await?;
+        Ok(())
+    }
+
+    // ---- shame ----
+
+    /// Shame `user_id` until `until`, or longer if they already are.
+    pub async fn shame(&self, guild_id: u64, user_id: u64, until: DateTime<Utc>) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO shamed (guild_id, user_id, until) VALUES (?1, ?2, ?3)
+             ON CONFLICT (guild_id, user_id) DO UPDATE SET until = max(until, excluded.until)",
+        )
+        .bind(guild_id as i64)
+        .bind(user_id as i64)
+        .bind(fmt_time(until))
+        .execute(&self.0)
+        .await?;
+        Ok(())
+    }
+
+    /// Is `user_id` shamed at `now`?
+    pub async fn shamed(&self, guild_id: u64, user_id: u64, now: DateTime<Utc>) -> Result<bool> {
+        let (n,): (i64,) = sqlx::query_as(
+            "SELECT count(*) FROM shamed WHERE guild_id = ? AND user_id = ? AND until > ?",
+        )
+        .bind(guild_id as i64)
+        .bind(user_id as i64)
+        .bind(fmt_time(now))
+        .fetch_one(&self.0)
+        .await?;
+        Ok(n > 0)
+    }
+
+    /// `(guild, user)` whose shame has ended by `now`.
+    pub async fn ended_shames(&self, now: DateTime<Utc>) -> Result<Vec<(i64, i64)>> {
+        Ok(
+            sqlx::query_as("SELECT guild_id, user_id FROM shamed WHERE until <= ?")
+                .bind(fmt_time(now))
+                .fetch_all(&self.0)
+                .await?,
+        )
+    }
+
+    pub async fn unshame(&self, guild_id: u64, user_id: u64) -> Result<()> {
+        sqlx::query("DELETE FROM shamed WHERE guild_id = ? AND user_id = ?")
+            .bind(guild_id as i64)
+            .bind(user_id as i64)
+            .execute(&self.0)
+            .await?;
         Ok(())
     }
 
@@ -387,6 +440,7 @@ mod tests {
             rules_channel: Some(3),
             naughty_channel: Some(4),
             grotto_channel: Some(5),
+            shame_role: Some(6),
         };
         db.apply_setup(1, &all).await.unwrap();
         let only_voice = SetupChanges {
@@ -403,9 +457,18 @@ mod tests {
                 g.rules_channel_id,
                 g.naughty_channel_id,
                 g.grotto_channel_id,
+                g.shame_role_id,
                 g.last_setup_hash.as_deref()
             ),
-            (Some(1), Some(9), Some(3), Some(4), Some(5), Some("x"))
+            (
+                Some(1),
+                Some(9),
+                Some(3),
+                Some(4),
+                Some(5),
+                Some(6),
+                Some("x")
+            )
         );
         assert_eq!(db.guilds().await.unwrap(), vec![1]);
     }
@@ -444,6 +507,23 @@ mod tests {
         let left = db.penalties(1, 7).await.unwrap();
         assert_eq!(left.len(), 1, "the applied mute is still owed an undo");
         assert_eq!(left[0].kind, "mute");
+    }
+
+    #[tokio::test]
+    async fn shame_extends_and_ends() {
+        let db = db().await;
+        let now = Utc::now();
+        db.shame(1, 7, now + Duration::days(7)).await.unwrap();
+        db.shame(1, 7, now).await.unwrap(); // doesn't cut it short
+        db.shame(1, 8, now).await.unwrap();
+        assert!(db.shamed(1, 7, now).await.unwrap());
+        assert!(!db.shamed(1, 8, now).await.unwrap(), "ended");
+        assert!(!db.shamed(2, 7, now).await.unwrap(), "per guild");
+        assert_eq!(db.ended_shames(now).await.unwrap(), vec![(1, 8)]);
+        let later = now + Duration::days(8);
+        assert_eq!(db.ended_shames(later).await.unwrap().len(), 2);
+        db.unshame(1, 8).await.unwrap();
+        assert_eq!(db.ended_shames(later).await.unwrap(), vec![(1, 7)]);
     }
 
     #[tokio::test]

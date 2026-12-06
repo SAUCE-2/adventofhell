@@ -3,6 +3,7 @@
 //! naughty list channel.
 
 pub mod bells;
+pub mod hot_potato;
 pub mod karaoke;
 pub mod list;
 pub mod mistletoe;
@@ -87,6 +88,14 @@ pub enum Check {
         /// What they have to say, as Jev and the naughty list are told it.
         what: &'static str,
     },
+    /// Once a day, when karaoke would start, one participant in the monitored VC is secretly
+    /// handed the hot potato and a phrase. Whoever else says it out loud takes it; whoever holds
+    /// it after a secret number of seconds in `lasts` gets the rule's punishment and the shame
+    /// role for `shame_for`. See [`hot_potato`].
+    HotPotato {
+        lasts: Range<u64>,
+        shame_for: Duration,
+    },
 }
 
 /// A day in December 2026.
@@ -151,14 +160,18 @@ const TRANSCRIBE_GRACE: Duration = Duration::from_secs(5);
 /// Jev's answer at or above which they did what the rule asks.
 const KEPT_AT: f32 = 0.5;
 
+/// A once-a-day round's `(day, when)`, `None` once it's started or happened.
+type Planned = (NaiveDate, Option<DateTime<Utc>>);
+
 /// What's being watched.
 #[derive(Default)]
 pub struct Watching {
     /// When each participant last joined the monitored VC, so a check for an earlier join is
     /// dropped when they've left and come back since.
     joined: DashMap<(GuildId, UserId), Instant>,
-    /// Today's karaoke round per guild: `(day, when)`, `None` once it's started or happened.
-    karaoke: DashMap<GuildId, (NaiveDate, Option<DateTime<Utc>>)>,
+    /// Today's round of each once-a-day rule (karaoke, the hot potato) per guild and rule id. See
+    /// [`karaoke::due_today`].
+    daily: DashMap<(GuildId, &'static str), Planned>,
     /// When each rule that interrupts the VC every so often (the sleigh bells, Santa's quiz, Santa
     /// says)
     /// next does, per guild and rule id. See [`due_crowd`].
@@ -166,6 +179,8 @@ pub struct Watching {
     /// Guilds where a karaoke round, the sleigh bells' silence, Santa's quiz or a Santa says order
     /// is on, so none of them overlap.
     playing: DashSet<GuildId>,
+    /// The hot potato in play per guild.
+    potatoes: DashMap<GuildId, hot_potato::Potato>,
     /// The last quiz winner per guild, while they can still pick someone.
     picks: DashMap<GuildId, quiz::Pick>,
     /// Who the bot is disconnecting from VC as a punishment, so their leaving isn't judged.
@@ -530,6 +545,7 @@ async fn broken(
     why: &str,
 ) -> Result<()> {
     let p = punishment_for(data, guild_id, rule).await;
+    let p = punish::against(data, guild_id, user, p).await;
     let punished = punish::punish(ctx, data, guild_id, user, p, rule.id).await;
     let log = Log::new(
         kind::RULE_BROKEN,

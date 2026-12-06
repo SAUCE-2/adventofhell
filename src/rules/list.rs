@@ -130,4 +130,24 @@ pub const RULES: &[Rule] = &[
             what: "\"Merry Christmas\"",
         },
     },
+    Rule {
+        id: "hot-potato",
+        name: "Hot potato",
+        description: "Once a day, when at least 3 of you are in the VC, I'll secretly DM one of \
+                  you the **hot potato** and a phrase. Get someone else in the VC to say it out \
+                  loud and the potato's theirs, with a new phrase. Whoever's holding it when time \
+                  runs out, **5 to 10 minutes** later, gets the **Shamed** role for a week, and \
+                  every punishment they get while shamed lasts **half as long again**. Keep your \
+                  DMs open.",
+        from: day(8),
+        until: None,
+        punishment: Punishment {
+            kind: Kind::Timeout,
+            secs: 60,
+        },
+        check: Check::HotPotato {
+            lasts: 5 * 60..10 * 60,
+            shame_for: Duration::from_secs(7 * 24 * 60 * 60),
+        },
+    },
 ];

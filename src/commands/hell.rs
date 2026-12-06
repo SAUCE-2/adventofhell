@@ -2,7 +2,7 @@ use anyhow::{Context as _, Result};
 use poise::CreateReply;
 use poise::serenity_prelude::{
     self as serenity, Channel, ChannelId, ChannelType, CreateAllowedMentions, CreateChannel,
-    GuildId, PermissionOverwrite, PermissionOverwriteType, Permissions, Role,
+    EditRole, GuildId, PermissionOverwrite, PermissionOverwriteType, Permissions, Role, RoleId,
 };
 
 use crate::app::Ctx;
@@ -25,7 +25,8 @@ pub async fn hell(_ctx: Ctx<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Show the setup checklist, set things, and make the text channels that are missing.
+/// Show the setup checklist, set things, and make the text channels and shame role that are
+/// missing.
 #[poise::command(slash_command, required_permissions = "ADMINISTRATOR")]
 async fn setup(
     ctx: Ctx<'_>,
@@ -54,6 +55,7 @@ async fn setup(
         rules_channel: id(rules_channel),
         naughty_channel: id(naughty_channel),
         grotto_channel: id(grotto_channel),
+        shame_role: None,
     };
     let gcfg = data.db.guild(guild_id.get()).await?;
     let exists = |c: Option<i64>| {
@@ -87,6 +89,19 @@ async fn setup(
         if slot.is_none() && !exists(current) {
             *slot = Some(make_channel(sctx, guild_id, name, read_only).await?.get());
         }
+    }
+    let shame_exists = gcfg.shame_role_id.is_some_and(|r| {
+        sctx.cache
+            .guild(guild_id)
+            .is_some_and(|g| g.roles.contains_key(&RoleId::new(r as u64)))
+    });
+    if !shame_exists {
+        let role = EditRole::new()
+            .name("Shamed")
+            .colour(0x8b5a2b)
+            .audit_log_reason("AdventOfHell setup");
+        let made = guild_id.create_role(sctx, role).await;
+        changes.shame_role = Some(made.context("couldn't make the Shamed role")?.id.get());
     }
     if changes
         .rules_channel

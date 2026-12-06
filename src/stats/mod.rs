@@ -65,6 +65,11 @@ pub mod kind {
     pub const SANTA_SAYS: &str = "santa_says";
     /// The mistletoe was hung over two participants: `{rule, pair}`.
     pub const MISTLETOE: &str = "mistletoe";
+    /// The hot potato was handed out, to the participant it's about: `{rule, crowd}` (`crowd`:
+    /// the participants it was handed to one of).
+    pub const HOT_POTATO: &str = "hot_potato";
+    /// Someone took the hot potato by saying its phrase: `{rule, from, said}`.
+    pub const HOT_POTATO_PASSED: &str = "hot_potato_passed";
     /// A server mute or deafen that a punishment wanted was lifted, so it was doubled:
     /// `{mute, deafen, until}` (`mute`/`deafen`: which was lifted; `until`: kind → new end).
     pub const BYPASS: &str = "bypass";

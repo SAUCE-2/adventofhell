@@ -1025,6 +1025,7 @@ pub async fn on_message(
     }
     let rule = pick.rule;
     let p = punishment_for(data, guild_id, rule).await;
+    let p = punish::against(data, guild_id, target, p).await;
     let punished = punish::punish(ctx, data, guild_id, target, p, rule.id).await;
     let log = Log::new(
         kind::QUIZ_PICK,
