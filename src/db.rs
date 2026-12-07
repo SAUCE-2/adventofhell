@@ -307,6 +307,72 @@ impl Db {
         Ok(n > 0)
     }
 
+    // ---- owed ----
+
+    /// Owe `user_id` punishment `p` for `reason`, to start when they're next in VC, unless they
+    /// already owe a longer one of that kind.
+    pub async fn owe(
+        &self,
+        guild_id: u64,
+        user_id: u64,
+        p: Punishment,
+        reason: &str,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO owed (guild_id, user_id, kind, secs, reason) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (guild_id, user_id, kind) DO UPDATE SET
+                 reason = CASE WHEN excluded.secs > secs THEN excluded.reason ELSE reason END,
+                 secs = max(secs, excluded.secs)",
+        )
+        .bind(guild_id as i64)
+        .bind(user_id as i64)
+        .bind(p.kind.key())
+        .bind(p.secs as i64)
+        .bind(reason)
+        .execute(&self.0)
+        .await?;
+        Ok(())
+    }
+
+    /// Take everything `user_id` owes, with why, so it's only ever started once.
+    pub async fn take_owed(
+        &self,
+        guild_id: u64,
+        user_id: u64,
+    ) -> Result<Vec<(Punishment, String)>> {
+        let rows: Vec<(String, i64, String)> = sqlx::query_as(
+            "DELETE FROM owed WHERE guild_id = ? AND user_id = ? RETURNING kind, secs, reason",
+        )
+        .bind(guild_id as i64)
+        .bind(user_id as i64)
+        .fetch_all(&self.0)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(kind, secs, reason)| {
+                let kind = Kind::from_key(&kind)?;
+                Some((
+                    Punishment {
+                        kind,
+                        secs: secs as u64,
+                    },
+                    reason,
+                ))
+            })
+            .collect())
+    }
+
+    /// Forget everything `user_id` owes. Returns whether they owed anything.
+    pub async fn forgive_owed(&self, guild_id: u64, user_id: u64) -> Result<bool> {
+        let n = sqlx::query("DELETE FROM owed WHERE guild_id = ? AND user_id = ?")
+            .bind(guild_id as i64)
+            .bind(user_id as i64)
+            .execute(&self.0)
+            .await?
+            .rows_affected();
+        Ok(n > 0)
+    }
+
     /// Penalties in force right now, in one guild.
     pub async fn active_penalties(&self, guild_id: u64) -> Result<i64> {
         let (n,): (i64,) =
@@ -507,6 +573,33 @@ mod tests {
         let left = db.penalties(1, 7).await.unwrap();
         assert_eq!(left.len(), 1, "the applied mute is still owed an undo");
         assert_eq!(left[0].kind, "mute");
+    }
+
+    #[tokio::test]
+    async fn owed_punishments_are_taken_once() {
+        let db = db().await;
+        let p = |kind, secs| Punishment { kind, secs };
+        db.owe(1, 7, p(Kind::Timeout, 300), "merry-christmas-goodbye")
+            .await
+            .unwrap();
+        db.owe(1, 7, p(Kind::Timeout, 60), "other").await.unwrap(); // doesn't cut it short
+        db.owe(1, 7, p(Kind::Mute, 30), "other").await.unwrap();
+        db.owe(1, 8, p(Kind::Mute, 30), "other").await.unwrap();
+
+        let mut owed = db.take_owed(1, 7).await.unwrap();
+        owed.sort_by_key(|(p, _)| p.secs);
+        assert_eq!(
+            owed,
+            vec![
+                (p(Kind::Mute, 30), "other".to_owned()),
+                (p(Kind::Timeout, 300), "merry-christmas-goodbye".to_owned()),
+            ]
+        );
+        assert!(db.take_owed(1, 7).await.unwrap().is_empty(), "taken once");
+
+        assert!(db.forgive_owed(1, 8).await.unwrap());
+        assert!(!db.forgive_owed(1, 8).await.unwrap(), "nothing left");
+        assert!(db.take_owed(1, 8).await.unwrap().is_empty());
     }
 
     #[tokio::test]
