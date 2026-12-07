@@ -24,6 +24,8 @@ to add one). Each is posted in the rules channel on its first day.
 | 5 | 5 Dec | Every 45–120 minutes Santa gives an order in the VC; if it starts with "Santa says" (half do; the rest are traps, most of which sound close, and a real one may be followed by another without it), everyone there does it out loud within 10 seconds, and if not, nobody may | Server-muted for 30s |
 | 6 | 6 Dec | Every 45–120 minutes the bot hangs mistletoe over two people in the VC and pings them in its chat; each has 30 seconds to say something genuinely nice to the other, out loud | Timed out for 1m |
 | 7 | 7 Dec | Every time you leave the VC, say "Merry Christmas" in the 30 seconds before you go | Timed out for 5m |
+| 8 | 8 Dec | Once a day, with 3+ participants in the VC, the bot secretly DMs one the hot potato and a phrase; getting someone else to say it passes it on, and whoever holds it after 5–10 minutes gets the Shamed role for a week, making their punishments half as long again | Timed out for 1m |
+| 9 | 9 Dec | Every 45–120 minutes the bot puts two people in the VC in a boxing bout and pings them in its chat; each has 30 seconds to say the meanest thing they can about the other, out loud, and whoever is less mean loses, as does anyone who isn't mean at all (slurs don't count) | Disconnected from VC |
 
 ## Punishments
 

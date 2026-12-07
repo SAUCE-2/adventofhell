@@ -10,15 +10,15 @@ use chrono::Utc;
 use poise::serenity_prelude::{self as serenity, ChannelId, GuildId, UserId};
 use serde_json::json;
 
-use super::karaoke::{play, random};
+use super::karaoke::play;
 use super::{
-    Check, Rule, TRANSCRIBE_GRACE, display_name, due_crowd, each_guild, judge_said, judged_today,
-    spawn_round,
+    Check, Rule, TRANSCRIBE_GRACE, display_name, each_guild, judge_said, judged_today,
+    start_pair_round,
 };
 use crate::ai::jev::noul;
 use crate::app::Data;
 use crate::punish::fmt_secs;
-use crate::stats::{self, Log, kind};
+use crate::stats::kind;
 
 /// Minutes between one hanging and the next, picked at random so nobody can see it coming.
 const GAP_MINS: Range<u64> = 45..121;
@@ -33,33 +33,12 @@ pub async fn tick(ctx: &serenity::Context, data: &Data) -> Result<()> {
     let Some(rule) = judged_today(data, |c| matches!(c, Check::Mistletoe { .. })) else {
         return Ok(());
     };
-    each_guild(data, "mistletoe", |g| maybe_hang(ctx, data, g, rule)).await
-}
-
-async fn maybe_hang(
-    ctx: &serenity::Context,
-    data: &Data,
-    guild_id: GuildId,
-    rule: &'static Rule,
-) -> Result<()> {
-    let Some((channel, crowd)) = due_crowd(ctx, data, guild_id, rule, GAP_MINS, 2).await? else {
-        return Ok(());
-    };
-    let pair = pick_pair(&crowd, random(), random());
-    let log = Log::new(kind::MISTLETOE, json!({ "rule": rule.id, "pair": pair }));
-    stats::record(data, guild_id, log.channel(channel)).await;
-    let (c, d) = (ctx.clone(), data.clone());
-    let round = async move { hang(&c, &d, guild_id, channel, pair, rule).await };
-    spawn_round(data, guild_id, channel, rule, round);
-    Ok(())
-}
-
-/// Two different people from `crowd`, which has at least two, chosen by the numbers `a` and `b`.
-fn pick_pair(crowd: &[UserId], a: u64, b: u64) -> [UserId; 2] {
-    let n = crowd.len();
-    let first = a as usize % n;
-    let second = (first + 1 + b as usize % (n - 1)) % n;
-    [crowd[first], crowd[second]]
+    each_guild(data, "mistletoe", |g| {
+        let hang =
+            move |c, d, channel, pair| async move { hang(&c, &d, g, channel, pair, rule).await };
+        start_pair_round(ctx, data, g, rule, GAP_MINS, kind::MISTLETOE, hang)
+    })
+    .await
 }
 
 /// Tell the `pair` in `channel`'s chat and out loud, wait, and judge each on what they said to
@@ -133,24 +112,7 @@ fn question(within: std::time::Duration) -> crate::ai::jev::Question {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
     use std::time::Duration;
-
-    #[test]
-    fn the_pair_is_two_different_people_and_anyone_can_be_in_it() {
-        let crowd: Vec<_> = (1..=4).map(UserId::new).collect();
-        let mut seen = HashSet::new();
-        for a in 0..20 {
-            for b in 0..20 {
-                let [x, y] = pick_pair(&crowd, a, b);
-                assert_ne!(x, y, "a={a} b={b}");
-                seen.insert((x, y));
-            }
-        }
-        assert_eq!(seen.len(), 4 * 3, "every ordered pair comes up");
-        let two = [UserId::new(1), UserId::new(2)];
-        assert_eq!(pick_pair(&two, 1, u64::MAX), [two[1], two[0]]);
-    }
 
     #[test]
     fn the_question_says_what_counts() {

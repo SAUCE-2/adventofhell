@@ -65,6 +65,8 @@ pub mod kind {
     pub const SANTA_SAYS: &str = "santa_says";
     /// The mistletoe was hung over two participants: `{rule, pair}`.
     pub const MISTLETOE: &str = "mistletoe";
+    /// Two participants were put in a Boxing Day bout: `{rule, pair}`.
+    pub const BOXING_DAY: &str = "boxing_day";
     /// The hot potato was handed out, to the participant it's about: `{rule, crowd}` (`crowd`:
     /// the participants it was handed to one of).
     pub const HOT_POTATO: &str = "hot_potato";
