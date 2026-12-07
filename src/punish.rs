@@ -6,6 +6,9 @@
 //! The ones that last are rows in the `penalties` table. [`sync`] is the only thing that changes
 //! anyone's voice state or forgets a row: it makes their server mute and deafen match what's in
 //! force, and runs when a penalty starts, every second for ended ones, and when they join VC.
+//!
+//! Some are **owed** instead (see [`collect_owed`]): rows in the `owed` table that start when
+//! they're next in VC, so a punishment for leaving doesn't run out while they're gone.
 
 use std::time::Duration;
 
@@ -146,6 +149,24 @@ fn voice_state(ctx: &serenity::Context, guild_id: GuildId, user: UserId) -> Opti
     let vs = g.voice_states.get(&user)?;
     vs.channel_id?;
     Some((vs.mute, vs.deaf))
+}
+
+/// Whether `user` is in a voice channel, from the cache.
+pub fn in_voice(ctx: &serenity::Context, guild_id: GuildId, user: UserId) -> bool {
+    voice_state(ctx, guild_id, user).is_some()
+}
+
+/// Start everything `user` owes (see [`crate::db::Db::owe`]). Runs whenever they're in VC.
+pub async fn collect_owed(
+    ctx: &serenity::Context,
+    data: &Data,
+    guild_id: GuildId,
+    user: UserId,
+) -> Result<()> {
+    for (p, reason) in data.db.take_owed(guild_id.get(), user.get()).await? {
+        punish(ctx, data, guild_id, user, p, &reason).await?;
+    }
+    Ok(())
 }
 
 /// What to do to someone's voice state.
@@ -296,7 +317,7 @@ pub async fn sweep(ctx: &serenity::Context, data: &Data) -> Result<()> {
     Ok(())
 }
 
-/// End all of someone's penalties early. Returns whether any were in force.
+/// End all of someone's penalties early and forget what they owe. Returns whether there was any.
 pub async fn pardon(
     ctx: &serenity::Context,
     data: &Data,
@@ -304,7 +325,9 @@ pub async fn pardon(
     user: UserId,
     by: UserId,
 ) -> Result<bool> {
-    if !data.db.end_penalties(guild_id.get(), user.get()).await? {
+    let ended = data.db.end_penalties(guild_id.get(), user.get()).await?;
+    let forgiven = data.db.forgive_owed(guild_id.get(), user.get()).await?;
+    if !(ended || forgiven) {
         return Ok(false);
     }
     let log = Log::new(kind::PARDONED, json!({ "by": by.to_string() })).user(user);

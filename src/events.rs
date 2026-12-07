@@ -75,6 +75,8 @@ async fn on_voice(
         }
     }
     if new.channel_id.is_some() {
+        // Back in VC: what they owe starts now.
+        punish::collect_owed(ctx, data, guild_id, new.user_id).await?;
         // Also on mute/deafen toggles: an admin can't lift their own punishment.
         punish::sync(ctx, data, guild_id, new.user_id).await?;
     }

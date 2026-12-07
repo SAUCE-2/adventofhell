@@ -103,6 +103,14 @@ pub enum Check {
     BoxingDay { within: Duration },
 }
 
+impl Check {
+    /// Whether breaking it is punished once they're next in VC rather than straight away: it's
+    /// broken on the way out, when a timeout, mute or deafen would run out while they're gone.
+    pub fn punished_on_return(&self) -> bool {
+        matches!(self, Check::SayOnLeave { .. })
+    }
+}
+
 /// A day in December 2026.
 pub const fn day(d: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 12, d).expect("a day in December 2026")
@@ -335,11 +343,17 @@ pub fn on_join(
                 tracing::warn!(%guild_id, %user, rule = rule.id, "not hearing the VC; not checked");
                 return;
             };
+            if punished_now(&data, guild_id, user, rule).await {
+                return; // e.g. what they owed for leaving, started as they came back
+            }
             tokio::time::sleep(within + TRANSCRIBE_GRACE).await;
             let still_here = data.rules.joined.get(&(guild_id, user)).map(|j| *j) == Some(joined)
                 && in_channel(&ctx, guild_id, user) == Some(channel);
             if !still_here {
                 return; // they left, and coming back starts again
+            }
+            if punished_now(&data, guild_id, user, rule).await {
+                return; // e.g. by another rule while they had to speak
             }
             let heard = at..at + within + TRANSCRIBE_GRACE;
             let question = say_question(within, "after joining it", what);
@@ -362,6 +376,18 @@ pub fn on_join(
                 tracing::warn!(%guild_id, %user, rule = rule.id, "checking failed: {e:#}");
             }
         });
+    }
+}
+
+/// Whether `user` has a penalty, so they may not be able to speak and `rule` isn't judged. If
+/// that can't be told, it's logged and treated as yes.
+async fn punished_now(data: &Data, guild_id: GuildId, user: UserId, rule: &Rule) -> bool {
+    match data.db.penalties(guild_id.get(), user.get()).await {
+        Ok(rows) => !rows.is_empty(),
+        Err(e) => {
+            tracing::warn!(%guild_id, %user, rule = rule.id, "checking failed: {e:#}");
+            true
+        }
     }
 }
 
@@ -610,16 +636,23 @@ fn quote(text: &str) -> String {
         .join("\n")
 }
 
-/// What the naughty list says when `user` breaks `rule`.
-fn naughty_post(user: UserId, rule: &Rule, why: &str, p: Punishment) -> String {
+/// What the naughty list says when `user` breaks `rule`; `later` if `p` starts once they're back
+/// in VC.
+fn naughty_post(user: UserId, rule: &Rule, why: &str, p: Punishment, later: bool) -> String {
+    let when = if later {
+        " once they're back in VC"
+    } else {
+        ""
+    };
     format!(
-        "🎄 <@{user}> broke **Rule {}: {}**: {why}\n→ {p}.",
+        "🎄 <@{user}> broke **Rule {}: {}**: {why}\n→ {p}{when}.",
         rule.number(),
         rule.name
     )
 }
 
-/// `user` broke `rule`: punish them, log it and post it in the naughty list channel.
+/// `user` broke `rule`: punish them (or owe it until they're back in VC, if the rule says so and
+/// they're out), log it and post it in the naughty list channel.
 async fn broken(
     ctx: &serenity::Context,
     data: &Data,
@@ -630,7 +663,14 @@ async fn broken(
 ) -> Result<()> {
     let p = punishment_for(data, guild_id, rule).await;
     let p = punish::against(data, guild_id, user, p).await;
-    let punished = punish::punish(ctx, data, guild_id, user, p, rule.id).await;
+    // shortcut: if they come back between this check and the write, it starts on their next
+    // voice change (a mute toggle or moving channel) instead.
+    let later = rule.check.punished_on_return() && !punish::in_voice(ctx, guild_id, user);
+    let punished = if later {
+        data.db.owe(guild_id.get(), user.get(), p, rule.id).await
+    } else {
+        punish::punish(ctx, data, guild_id, user, p, rule.id).await
+    };
     let log = Log::new(
         kind::RULE_BROKEN,
         json!({
@@ -638,11 +678,19 @@ async fn broken(
             "why": why,
             "punishment": p.kind.key(),
             "secs": p.secs,
+            "owed": later,
             "punish_error": punished.as_ref().err().map(|e| format!("{e:#}")),
         }),
     );
     stats::record(data, guild_id, log.user(user)).await;
-    post_naughty(ctx, data, guild_id, user, naughty_post(user, rule, why, p)).await?;
+    post_naughty(
+        ctx,
+        data,
+        guild_id,
+        user,
+        naughty_post(user, rule, why, p, later),
+    )
+    .await?;
     punished
 }
 
@@ -860,8 +908,13 @@ mod tests {
             secs: 60,
         };
         assert_eq!(
-            naughty_post(UserId::new(7), rule, "didn't.", p),
+            naughty_post(UserId::new(7), rule, "didn't.", p, false),
             "🎄 <@7> broke **Rule 1: Jingle all the way**: didn't.\n→ timed out for 1m."
+        );
+        assert_eq!(
+            naughty_post(UserId::new(7), rule, "didn't.", p, true),
+            "🎄 <@7> broke **Rule 1: Jingle all the way**: didn't.\n→ timed out for 1m once \
+             they're back in VC."
         );
         let embed = serde_json::to_value(rule_embed(rule, p)).unwrap();
         assert_eq!(embed["title"], "📜 Rule 1: Jingle all the way");
@@ -900,6 +953,16 @@ mod tests {
         };
         assert_eq!(heard.said(), "Heard:\n> you smell\n> of sprouts");
         assert!(heard.kept());
+    }
+
+    #[test]
+    fn only_leaving_rules_wait_for_a_return() {
+        let waits: Vec<_> = list::RULES
+            .iter()
+            .filter(|r| r.check.punished_on_return())
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(waits, ["merry-christmas-goodbye"]);
     }
 
     #[test]
