@@ -151,4 +151,21 @@ pub const RULES: &[Rule] = &[
             shame_for: Duration::from_secs(7 * 24 * 60 * 60),
         },
     },
+    Rule {
+        id: "boxing-day",
+        name: "Boxing day",
+        description: "Every so often I'll put two of you in the **ring** and ping you both in the \
+                  VC's chat. You each have **30 seconds** to say the **meanest thing you can** \
+                  about the other, out loud. Whoever's less mean loses, and so does anyone who \
+                  isn't mean at all. Roast them, don't be a bigot: slurs don't count.",
+        from: day(9),
+        until: None,
+        punishment: Punishment {
+            kind: Kind::Disconnect,
+            secs: 0,
+        },
+        check: Check::BoxingDay {
+            within: Duration::from_secs(30),
+        },
+    },
 ];

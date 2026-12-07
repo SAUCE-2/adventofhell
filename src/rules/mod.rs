@@ -3,6 +3,7 @@
 //! naughty list channel.
 
 pub mod bells;
+pub mod boxing_day;
 pub mod hot_potato;
 pub mod karaoke;
 pub mod list;
@@ -96,6 +97,10 @@ pub enum Check {
         lasts: Range<u64>,
         shame_for: Duration,
     },
+    /// Every so often the bot puts two participants in the monitored VC in a boxing match, and
+    /// each has `within` to say the meanest thing they can about the other. Whoever was less mean
+    /// loses, and so does anyone who wasn't mean at all. See [`boxing_day`].
+    BoxingDay { within: Duration },
 }
 
 /// A day in December 2026.
@@ -221,6 +226,40 @@ async fn due_crowd(
     }
     data.rules.next.insert(key, after(&gap));
     Ok(Some((channel, crowd)))
+}
+
+/// If it's time for `rule` (see [`due_crowd`]) and at least two free participants are in the
+/// VC, pick two of them at random, log it as `what` (`{rule, pair}`), and run `round` on the pair
+/// in the background (see [`spawn_round`]).
+async fn start_pair_round<Fut>(
+    ctx: &serenity::Context,
+    data: &Data,
+    guild_id: GuildId,
+    rule: &'static Rule,
+    gap: Range<u64>,
+    what: &'static str,
+    round: impl FnOnce(serenity::Context, Data, ChannelId, [UserId; 2]) -> Fut,
+) -> Result<()>
+where
+    Fut: Future<Output = Result<()>> + Send + 'static,
+{
+    let Some((channel, crowd)) = due_crowd(ctx, data, guild_id, rule, gap, 2).await? else {
+        return Ok(());
+    };
+    let pair = pick_pair(&crowd, karaoke::random(), karaoke::random());
+    let log = Log::new(what, json!({ "rule": rule.id, "pair": pair }));
+    stats::record(data, guild_id, log.channel(channel)).await;
+    let round = round(ctx.clone(), data.clone(), channel, pair);
+    spawn_round(data, guild_id, channel, rule, round);
+    Ok(())
+}
+
+/// Two different people from `crowd`, which has at least two, chosen by the numbers `a` and `b`.
+fn pick_pair(crowd: &[UserId], a: u64, b: u64) -> [UserId; 2] {
+    let n = crowd.len();
+    let first = a as usize % n;
+    let second = (first + 1 + b as usize % (n - 1)) % n;
+    [crowd[first], crowd[second]]
 }
 
 /// Today's rule whose check `is` one, if the bot can hear and judge it, so nobody's punished for
@@ -431,9 +470,74 @@ fn say_question(within: Duration, when: &str, what: &str) -> crate::ai::jev::Que
     )
 }
 
+/// What someone said in a check, and how sure Jev is that it did what the rule asks.
+struct Heard {
+    /// Jev's answer; 0 if they said nothing, so Jev wasn't asked.
+    score: f32,
+    /// Everything they said, oldest first.
+    lines: Vec<String>,
+}
+
+impl Heard {
+    fn kept(&self) -> bool {
+        self.score >= KEPT_AT
+    }
+
+    /// What they said, for the naughty list.
+    fn said(&self) -> String {
+        if self.lines.is_empty() {
+            return "Didn't hear a word.".to_owned();
+        }
+        format!("Heard:\n{}", quote(&self.lines.join("\n")))
+    }
+}
+
+/// What `user` said in `heard`, scored by Jev against `question`, or `None` if Jev couldn't
+/// answer, which is logged, so nobody's punished for that. `state` is what else Jev's told,
+/// besides who they are (`speaker`) and what they said (`said`).
+#[allow(clippy::too_many_arguments)]
+async fn hear(
+    ctx: &serenity::Context,
+    data: &Data,
+    guild_id: GuildId,
+    user: UserId,
+    rule: &Rule,
+    heard: Range<DateTime<Utc>>,
+    question: crate::ai::jev::Question,
+    mut state: serde_json::Value,
+) -> Result<Option<Heard>> {
+    let lines = data
+        .db
+        .heard_since(guild_id.get(), user.get(), &db::fmt_time(heard.start))
+        .await?;
+    let lines = heard_by(lines, heard.end);
+    if lines.is_empty() {
+        let lines = vec![];
+        return Ok(Some(Heard { score: 0.0, lines }));
+    }
+    let said: Vec<_> = lines
+        .iter()
+        .map(|(said, at)| json!({ "said": said, "at": at }))
+        .collect();
+    state["speaker"] = json!(display_name(ctx, guild_id, user));
+    state["said"] = json!(said);
+    let score = jev_score(data, guild_id, user, rule, state, question).await?;
+    let lines = lines.into_iter().map(|(s, _)| s).collect();
+    Ok(score.map(|score| Heard { score, lines }))
+}
+
+/// Log that `user` kept `rule`, having said `heard`.
+async fn kept(data: &Data, guild_id: GuildId, user: UserId, rule: &Rule, heard: &Heard) {
+    let log = Log::new(
+        kind::RULE_KEPT,
+        json!({ "rule": rule.id, "score": heard.score, "heard": heard.lines }),
+    );
+    stats::record(data, guild_id, log.user(user)).await;
+}
+
 /// Ask Jev `question` about what `user` said in `heard`, and punish them for `rule` if they
 /// said nothing or Jev says no. `broke` says what they didn't do, for the naughty list; `state`
-/// is what else Jev's told, besides who they are (`speaker`) and what they said (`said`).
+/// is as for [`hear`].
 #[allow(clippy::too_many_arguments)]
 async fn judge_said(
     ctx: &serenity::Context,
@@ -443,37 +547,17 @@ async fn judge_said(
     rule: &Rule,
     heard: Range<DateTime<Utc>>,
     question: crate::ai::jev::Question,
-    mut state: serde_json::Value,
+    state: serde_json::Value,
     broke: &str,
 ) -> Result<()> {
-    let lines = data
-        .db
-        .heard_since(guild_id.get(), user.get(), &db::fmt_time(heard.start))
-        .await?;
-    let lines = heard_by(lines, heard.end);
-    if lines.is_empty() {
-        let why = format!("{broke}. Didn't hear a word.");
-        return broken(ctx, data, guild_id, user, rule, &why).await;
-    }
-    let said: Vec<_> = lines
-        .iter()
-        .map(|(said, at)| json!({ "said": said, "at": at }))
-        .collect();
-    state["speaker"] = json!(display_name(ctx, guild_id, user));
-    state["said"] = json!(said);
-    let Some(score) = jev_score(data, guild_id, user, rule, state, question).await? else {
+    let Some(h) = hear(ctx, data, guild_id, user, rule, heard, question, state).await? else {
         return Ok(());
     };
-    let heard: Vec<&str> = lines.iter().map(|(s, _)| s.as_str()).collect();
-    if score >= KEPT_AT {
-        let log = Log::new(
-            kind::RULE_KEPT,
-            json!({ "rule": rule.id, "score": score, "heard": heard }),
-        );
-        stats::record(data, guild_id, log.user(user)).await;
+    if h.kept() {
+        kept(data, guild_id, user, rule, &h).await;
         return Ok(());
     }
-    let why = format!("{broke}. Heard:\n{}", quote(&heard.join("\n")));
+    let why = format!("{broke}. {}", h.said());
     broken(ctx, data, guild_id, user, rule, &why).await
 }
 
@@ -784,6 +868,38 @@ mod tests {
         assert_eq!(embed["description"], rule.description);
         assert_eq!(embed["fields"][0]["name"], "Punishment");
         assert_eq!(embed["fields"][0]["value"], "Timed out for 1m");
+    }
+
+    #[test]
+    fn the_pair_is_two_different_people_and_anyone_can_be_in_it() {
+        let crowd: Vec<_> = (1..=4).map(UserId::new).collect();
+        let mut seen = HashSet::new();
+        for a in 0..20 {
+            for b in 0..20 {
+                let [x, y] = pick_pair(&crowd, a, b);
+                assert_ne!(x, y, "a={a} b={b}");
+                seen.insert((x, y));
+            }
+        }
+        assert_eq!(seen.len(), 4 * 3, "every ordered pair comes up");
+        let two = [UserId::new(1), UserId::new(2)];
+        assert_eq!(pick_pair(&two, 1, u64::MAX), [two[1], two[0]]);
+    }
+
+    #[test]
+    fn what_was_heard_reads_well_on_the_naughty_list() {
+        let silent = Heard {
+            score: 0.0,
+            lines: vec![],
+        };
+        assert_eq!(silent.said(), "Didn't hear a word.");
+        assert!(!silent.kept());
+        let heard = Heard {
+            score: KEPT_AT,
+            lines: vec!["you smell".into(), "of sprouts".into()],
+        };
+        assert_eq!(heard.said(), "Heard:\n> you smell\n> of sprouts");
+        assert!(heard.kept());
     }
 
     #[test]
