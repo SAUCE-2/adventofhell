@@ -18,48 +18,59 @@ use super::{Check, Rule, broken, each_guild, judged_today};
 use crate::app::Data;
 use crate::stats::{self, Log, kind};
 
-/// What the holder has to get someone else to say: easy, but not what anyone says by accident.
+/// What the holder has to get someone else to say: short, everyday phrases without contractions
+/// so STT matches them reliably and they're easy to steer someone into saying.
 const PHRASES: &[&str] = &[
-    "pass the salt",
-    "I'm so hungry",
-    "what time is it",
-    "that's a good idea",
-    "I need a drink",
-    "that's not fair",
-    "can you say that again",
-    "I love pizza",
-    "it's freezing",
-    "happy birthday",
-    "I'm going to bed",
-    "what's for dinner",
-    "let's play a game",
-    "turn it up",
-    "I'm so tired",
-    "I want a dog",
-    "best day ever",
-    "cheese on toast",
-    "fish and chips",
-    "cup of tea",
-    "I'm on my way",
+    "no way",
+    "shut up",
+    "oh no",
+    "fair enough",
+    "of course",
+    "my bad",
+    "no worries",
+    "excuse me",
+    "hang on",
+    "hold on",
+    "come on",
+    "go ahead",
+    "calm down",
+    "wake up",
+    "too late",
+    "right now",
+    "by the way",
+    "there you go",
+    "what happened",
+    "how much",
+    "how long",
+    "why not",
+    "which one",
+    "no idea",
+    "not sure",
+    "not really",
+    "not bad",
+    "very nice",
+    "pretty good",
+    "good job",
+    "well done",
+    "good luck",
+    "good idea",
+    "have fun",
+    "for real",
+    "wait what",
+    "what the hell",
+    "are you sure",
+    "I love you",
+    "I hate you",
+    "I forgot",
+    "I promise",
+    "I agree",
+    "help me",
+    "show me",
     "see you later",
-    "that's hilarious",
-    "what's the password",
-    "my legs hurt",
-    "how was your day",
-    "never again",
-    "Christmas pudding",
-    "Brussels sprouts",
-    "roast potatoes",
-    "mince pies",
-    "build a snowman",
-    "thank you very much",
-    "bless you",
-    "knock knock",
-    "I'm a genius",
-    "do you like cheese",
-    "it's my turn",
-    "what a nightmare",
-    "I've got a headache",
+    "be right back",
+    "let me know",
+    "have a look",
+    "next time",
 ];
 
 /// The hot potato in play in a guild.
@@ -341,7 +352,11 @@ mod tests {
     fn phrases_are_unique_and_can_be_said() {
         let unique: std::collections::HashSet<_> = PHRASES.iter().map(|p| words(p)).collect();
         assert_eq!(unique.len(), PHRASES.len());
-        assert!(PHRASES.iter().all(|p| !words(p).is_empty()));
+        for &p in PHRASES {
+            let n = words(p).split_whitespace().count();
+            assert!((2..=3).contains(&n), "{p} should be 2-3 words");
+            assert!(!p.contains('\''), "{p} shouldn't use contractions");
+        }
     }
 
     #[test]
