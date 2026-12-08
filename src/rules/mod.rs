@@ -185,12 +185,11 @@ pub struct Watching {
     /// Today's round of each once-a-day rule (karaoke, the hot potato) per guild and rule id. See
     /// [`karaoke::due_today`].
     daily: DashMap<(GuildId, &'static str), Planned>,
-    /// When each rule that interrupts the VC every so often (the sleigh bells, Santa's quiz, Santa
-    /// says)
-    /// next does, per guild and rule id. See [`due_crowd`].
-    next: DashMap<(GuildId, &'static str), Instant>,
-    /// Guilds where a karaoke round, the sleigh bells' silence, Santa's quiz or a Santa says order
-    /// is on, so none of them overlap.
+    /// When the next periodic VC rule (sleigh bells, Santa's quiz, Santa says, mistletoe, boxing
+    /// day) may interrupt each guild's VC. One shared timer per guild so adding more rules adds
+    /// variety instead of frequency.
+    next: DashMap<GuildId, Instant>,
+    /// Guilds where a karaoke round or periodic VC rule is on, so none of them overlap.
     playing: DashSet<GuildId>,
     /// The hot potato in play per guild.
     potatoes: DashMap<GuildId, hot_potato::Potato>,
@@ -200,66 +199,174 @@ pub struct Watching {
     pub kicked: DashSet<(GuildId, UserId)>,
 }
 
-/// An [`Instant`] `mins` minutes from now, picked at random so nobody can see it coming.
-fn after(mins: &Range<u64>) -> Instant {
+/// Minutes between one periodic VC interruption and the next in a guild, picked at random so
+/// nobody can see it coming. Shared across all periodic rules so adding more adds variety rather
+/// than spam.
+const ROUND_GAP_MINS: Range<u64> = 30..91;
+
+/// An [`Instant`] `mins` minutes from `now`, picked at random so nobody can see it coming.
+fn after_from(now: Instant, mins: &Range<u64>) -> Instant {
     let mins = mins.start + karaoke::random() % (mins.end - mins.start);
-    Instant::now() + Duration::from_secs(mins * 60)
+    now + Duration::from_secs(mins * 60)
 }
 
-/// The monitored VC and the free participants in it (see [`karaoke::free_crowd`]), if it's time
-/// for `rule`, which interrupts it every `gap` minutes or so, at least `min` are there and
-/// nothing else is on. Then the guild is marked as playing until [`spawn_round`]'s round is over,
-/// and the next time is picked.
-async fn due_crowd(
+impl Watching {
+    /// Whether `guild_id` is due for a periodic VC interruption at `now`. Schedules it with `next`
+    /// if unset, and reschedules it if it fell due while the bot wasn't `hearing` the VC so
+    /// empty-VC time never builds up an overdue trigger.
+    fn is_due(
+        &self,
+        guild_id: GuildId,
+        now: Instant,
+        hearing: bool,
+        next: impl Fn() -> Instant,
+    ) -> bool {
+        let due = *self.next.entry(guild_id).or_insert_with(&next);
+        if now < due {
+            return false;
+        }
+        if !hearing {
+            self.next.insert(guild_id, next());
+            return false;
+        }
+        true
+    }
+
+    /// Claim the active round slot for a periodic VC interruption in `guild_id`. Always
+    /// reschedules the guild's next slot with `next` (even if no rule was eligible or another
+    /// round like karaoke is already playing), so skipped slots never pile up.
+    fn claim_periodic(
+        &self,
+        guild_id: GuildId,
+        has_candidates: bool,
+        next: impl Fn() -> Instant,
+    ) -> bool {
+        self.next.insert(guild_id, next());
+        has_candidates && self.playing.insert(guild_id)
+    }
+
+    /// End the active round in `guild_id` and push the next periodic VC interruption out by a full
+    /// random gap from `now`.
+    pub(super) fn finish_round(&self, guild_id: GuildId, now: Instant) {
+        self.next.insert(guild_id, after_from(now, &ROUND_GAP_MINS));
+        self.playing.remove(&guild_id);
+    }
+}
+
+/// Periodic VC rules in force on `today` that can run right now, given whether the bot can
+/// transcribe and judge (`can_judge`), whether the guild has a grotto channel (`has_grotto`), and
+/// how many free participants are in the monitored VC (`crowd_len`).
+fn eligible_periodic(
+    today: NaiveDate,
+    can_judge: bool,
+    has_grotto: bool,
+    crowd_len: usize,
+) -> Vec<&'static Rule> {
+    in_force(today)
+        .filter(|r| match r.check {
+            Check::SilenceOnBells { .. } => crowd_len >= 1,
+            Check::Quiz { .. } => can_judge && has_grotto && crowd_len >= 1,
+            Check::SantaSays { .. } => can_judge && crowd_len >= 1,
+            Check::Mistletoe { .. } | Check::BoxingDay { .. } => can_judge && crowd_len >= 2,
+            Check::SayOnJoin { .. }
+            | Check::Karaoke { .. }
+            | Check::SayOnLeave { .. }
+            | Check::HotPotato { .. } => false,
+        })
+        .collect()
+}
+
+/// Start one random eligible periodic VC rule in each guild once it's time and participants are in
+/// the VC. Runs every 30 seconds.
+pub async fn tick(ctx: &serenity::Context, data: &Data) -> Result<()> {
+    each_guild(data, "periodic rules", |g| maybe_interrupt(ctx, data, g)).await
+}
+
+async fn maybe_interrupt(ctx: &serenity::Context, data: &Data, guild_id: GuildId) -> Result<()> {
+    let config = data.db.guild(guild_id.get()).await?;
+    let Some(channel) = config.voice_channel_id.map(|c| ChannelId::new(c as u64)) else {
+        return Ok(());
+    };
+    let now = Instant::now();
+    let hearing = data.monitor.hearing_in(guild_id) == Some(channel);
+    let next = || after_from(now, &ROUND_GAP_MINS);
+    if !data.rules.is_due(guild_id, now, hearing, next) {
+        return Ok(());
+    }
+    let crowd =
+        karaoke::free_crowd(ctx, data, guild_id, channel, config.participant_role_id).await?;
+    let can_judge = data.stt.is_some() && data.jev.is_some();
+    let grotto = config.grotto_channel_id.map(|c| ChannelId::new(c as u64));
+    let choices = eligible_periodic(data.today(), can_judge, grotto.is_some(), crowd.len());
+    if !data
+        .rules
+        .claim_periodic(guild_id, !choices.is_empty(), next)
+    {
+        return Ok(());
+    }
+    let rule = choices[karaoke::random() as usize % choices.len()];
+    start_periodic(ctx, data, guild_id, channel, grotto, crowd, rule).await;
+    Ok(())
+}
+
+async fn start_periodic(
     ctx: &serenity::Context,
     data: &Data,
     guild_id: GuildId,
+    channel: ChannelId,
+    grotto: Option<ChannelId>,
+    crowd: Vec<UserId>,
     rule: &'static Rule,
-    gap: Range<u64>,
-    min: usize,
-) -> Result<Option<(ChannelId, Vec<UserId>)>> {
-    let config = data.db.guild(guild_id.get()).await?;
-    let Some(channel) = config.voice_channel_id.map(|c| ChannelId::new(c as u64)) else {
-        return Ok(None);
-    };
-    let key = (guild_id, rule.id);
-    let due = *data.rules.next.entry(key).or_insert_with(|| after(&gap));
-    if Instant::now() < due || data.monitor.hearing_in(guild_id) != Some(channel) {
-        return Ok(None); // not yet, or can't hear anyone break it
+) {
+    match rule.check {
+        Check::SilenceOnBells { .. } => {
+            bells::start(ctx, data, guild_id, channel, crowd, rule).await;
+        }
+        Check::Quiz { .. } => {
+            if let Some(grotto) = grotto {
+                quiz::start(ctx, data, guild_id, channel, grotto, crowd, rule).await;
+            } else {
+                data.rules.finish_round(guild_id, Instant::now());
+            }
+        }
+        Check::SantaSays { .. } => {
+            santa_says::start(ctx, data, guild_id, channel, crowd, rule).await;
+        }
+        Check::Mistletoe { .. } => {
+            mistletoe::start(ctx, data, guild_id, channel, &crowd, rule).await;
+        }
+        Check::BoxingDay { .. } => {
+            boxing_day::start(ctx, data, guild_id, channel, &crowd, rule).await;
+        }
+        Check::SayOnJoin { .. }
+        | Check::Karaoke { .. }
+        | Check::SayOnLeave { .. }
+        | Check::HotPotato { .. } => {
+            data.rules.finish_round(guild_id, Instant::now());
+        }
     }
-    let role = config.participant_role_id;
-    let crowd = karaoke::free_crowd(ctx, data, guild_id, channel, role).await?;
-    if crowd.len() < min || !data.rules.playing.insert(guild_id) {
-        return Ok(None); // once enough are there and nothing else is on
-    }
-    data.rules.next.insert(key, after(&gap));
-    Ok(Some((channel, crowd)))
 }
 
-/// If it's time for `rule` (see [`due_crowd`]) and at least two free participants are in the
-/// VC, pick two of them at random, log it as `what` (`{rule, pair}`), and run `round` on the pair
-/// in the background (see [`spawn_round`]).
+/// Pick two people from `crowd` at random, log it as `what` (`{rule, pair}`), and run `round` on
+/// the pair in the background (see [`spawn_round`]).
+#[allow(clippy::too_many_arguments)]
 async fn start_pair_round<Fut>(
     ctx: &serenity::Context,
     data: &Data,
     guild_id: GuildId,
+    channel: ChannelId,
+    crowd: &[UserId],
     rule: &'static Rule,
-    gap: Range<u64>,
     what: &'static str,
     round: impl FnOnce(serenity::Context, Data, ChannelId, [UserId; 2]) -> Fut,
-) -> Result<()>
-where
+) where
     Fut: Future<Output = Result<()>> + Send + 'static,
 {
-    let Some((channel, crowd)) = due_crowd(ctx, data, guild_id, rule, gap, 2).await? else {
-        return Ok(());
-    };
-    let pair = pick_pair(&crowd, karaoke::random(), karaoke::random());
+    let pair = pick_pair(crowd, karaoke::random(), karaoke::random());
     let log = Log::new(what, json!({ "rule": rule.id, "pair": pair }));
     stats::record(data, guild_id, log.channel(channel)).await;
     let round = round(ctx.clone(), data.clone(), channel, pair);
     spawn_round(data, guild_id, channel, rule, round);
-    Ok(())
 }
 
 /// Two different people from `crowd`, which has at least two, chosen by the numbers `a` and `b`.
@@ -307,7 +414,7 @@ fn spawn_round(
     let data = data.clone();
     tokio::spawn(async move {
         let result = round.await;
-        data.rules.playing.remove(&guild_id);
+        data.rules.finish_round(guild_id, Instant::now());
         if let Err(e) = result {
             tracing::warn!(%guild_id, rule = rule.id, "round failed: {e:#}");
             let log = Log::new(
@@ -832,11 +939,92 @@ mod tests {
 
     #[test]
     fn the_next_time_lands_within_the_gap() {
+        let now = Instant::now();
         for _ in 0..50 {
-            let wait = after(&(15..45)) - Instant::now();
+            let wait = after_from(now, &(15..45)) - now;
             assert!(wait <= Duration::from_secs(45 * 60));
-            assert!(wait >= Duration::from_secs(15 * 60 - 1));
+            assert!(wait >= Duration::from_secs(15 * 60));
         }
+    }
+
+    #[test]
+    fn empty_or_busy_vc_reschedules_without_building_a_backlog() {
+        let w = Watching::default();
+        let (g1, g2) = (GuildId::new(1), GuildId::new(2));
+        let t0 = Instant::now();
+        let hour = Duration::from_secs(60 * 60);
+        let ten_s = Duration::from_secs(10);
+
+        // First tick schedules guild 1 an hour ahead.
+        assert!(!w.is_due(g1, t0, false, || t0 + hour));
+
+        // Two hours pass with an empty VC: misses its slot and reschedules.
+        let t1 = t0 + hour * 2;
+        assert!(!w.is_due(g1, t1, false, || t1 + hour));
+
+        // People join right after: nothing fires immediately.
+        assert!(!w.is_due(g1, t1 + ten_s, true, || t1 + hour));
+
+        // An hour later, no rules are eligible: reschedules instead of staying overdue.
+        let t2 = t1 + hour;
+        assert!(w.is_due(g1, t2, true, || t2 + hour));
+        assert!(!w.claim_periodic(g1, false, || t2 + hour));
+        assert!(!w.is_due(g1, t2 + ten_s, true, || t2 + hour));
+
+        // Next hour, a round claims the slot; another guild is unaffected.
+        let t3 = t2 + hour;
+        assert!(w.is_due(g1, t3, true, || t3 + hour));
+        assert!(w.claim_periodic(g1, true, || t3 + hour));
+        assert!(!w.is_due(g1, t3 + ten_s, true, || t3 + hour));
+
+        assert!(!w.is_due(g2, t3, true, || t3 + ten_s));
+        assert!(w.is_due(g2, t3 + ten_s, true, || t3 + hour));
+        assert!(w.claim_periodic(g2, true, || t3 + hour));
+
+        // Finishing a round (e.g. karaoke) pushes the guild's next periodic slot out by at least
+        // ROUND_GAP_MINS.start.
+        let t4 = t3 + Duration::from_secs(30);
+        w.finish_round(g1, t4);
+        assert!(!w.is_due(
+            g1,
+            t4 + Duration::from_secs(ROUND_GAP_MINS.start * 60 - 1),
+            true,
+            || t4 + hour
+        ));
+    }
+
+    #[test]
+    fn eligible_periodic_rules_depend_on_day_crowd_and_capabilities() {
+        let ids = |d, judge, grotto, crowd| -> Vec<&'static str> {
+            eligible_periodic(day(d), judge, grotto, crowd)
+                .into_iter()
+                .map(|r| r.id)
+                .collect()
+        };
+        assert!(ids(9, true, true, 0).is_empty(), "nobody in VC");
+        assert_eq!(ids(9, false, true, 3), ["silent-night"], "no STT/Jev");
+        assert_eq!(
+            ids(9, true, false, 1),
+            ["silent-night", "santa-says"],
+            "1 person, no grotto"
+        );
+        assert_eq!(
+            ids(9, true, true, 1),
+            ["silent-night", "santas-quiz", "santa-says"],
+            "1 person with grotto"
+        );
+        assert_eq!(
+            ids(9, true, true, 2),
+            [
+                "silent-night",
+                "santas-quiz",
+                "santa-says",
+                "mistletoe",
+                "boxing-day"
+            ],
+            "2+ people unlocks pair rules, never once-a-day or join/leave rules"
+        );
+        assert!(ids(2, true, true, 5).is_empty(), "none in force on day 2");
     }
 
     #[test]

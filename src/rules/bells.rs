@@ -1,51 +1,35 @@
-//! [`Check::SilenceOnBells`]: every [`GAP_MINS`] minutes or so while participants are in the
-//! monitored VC, the bot rings sleigh bells, and every participant there has to make no sound until
-//! the silence is over. Making a sound means sending at least as much loud audio as starts a speech
-//! segment, so a click doesn't count but a cough or a word does. Nobody needs Jev for this.
+//! [`Check::SilenceOnBells`]: when chosen for a periodic VC interruption, the bot rings sleigh
+//! bells, and every participant there has to make no sound until the silence is over. Making a
+//! sound means sending at least as much loud audio as starts a speech segment, so a click doesn't
+//! count but a cough or a word does. Nobody needs Jev for this.
 
 use std::collections::HashMap;
-use std::ops::Range;
 
 use anyhow::{Context as _, Result};
-use poise::serenity_prelude::{self as serenity, GuildId, UserId};
+use poise::serenity_prelude::{self as serenity, ChannelId, GuildId, UserId};
 use serde_json::json;
 use songbird::input::File;
 
 use super::karaoke::play;
-use super::{Check, Rule, broken, due_crowd, each_guild, in_force, spawn_round};
+use super::{Check, Rule, broken, spawn_round};
 use crate::app::Data;
 use crate::stats::{self, Log, kind};
 use crate::voice::segmenter::Limits;
 
-/// Minutes between one ring and the next, picked at random so nobody can see it coming.
-const GAP_MINS: Range<u64> = 30..91;
-
-/// Ring the bells in each guild once it's time and participants are in the VC. Runs every 30
-/// seconds.
-pub async fn tick(ctx: &serenity::Context, data: &Data) -> Result<()> {
-    let Some(rule) =
-        in_force(data.today()).find(|r| matches!(r.check, Check::SilenceOnBells { .. }))
-    else {
-        return Ok(());
-    };
-    each_guild(data, "sleigh bells", |g| maybe_ring(ctx, data, g, rule)).await
-}
-
-async fn maybe_ring(
+/// Start a sleigh bells round for `crowd` in `channel`.
+pub(super) async fn start(
     ctx: &serenity::Context,
     data: &Data,
     guild_id: GuildId,
+    channel: ChannelId,
+    crowd: Vec<UserId>,
     rule: &'static Rule,
-) -> Result<()> {
-    let Some((channel, crowd)) = due_crowd(ctx, data, guild_id, rule, GAP_MINS, 1).await? else {
-        return Ok(());
-    };
+) {
     let log = Log::new(kind::BELLS, json!({ "rule": rule.id, "crowd": crowd }));
     stats::record(data, guild_id, log.channel(channel)).await;
     let (c, d) = (ctx.clone(), data.clone());
     let round = async move { ring(&c, &d, guild_id, &crowd, rule).await };
     spawn_round(data, guild_id, channel, rule, round);
-    Ok(())
 }
 
 /// Ring, wait out the grace and the silence, and punish whoever in `crowd` made a sound in the

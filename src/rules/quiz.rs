@@ -1,13 +1,12 @@
-//! [`Check::Quiz`]: every [`GAP_MINS`] minutes or so while participants are in the monitored VC,
-//! Santa asks a Christmas trivia question out loud. Jev goes through what they said in the order
-//! it was heard, and the first participant to answer it right gets to ping someone in the grotto
-//! channel to punish them. Nobody's punished for a wrong answer, or for none.
+//! [`Check::Quiz`]: when chosen for a periodic VC interruption, Santa asks a Christmas trivia
+//! question out loud. Jev goes through what they said in the order it was heard, and the first
+//! participant to answer it right gets to ping someone in the grotto channel to punish them.
+//! Nobody's punished for a wrong answer, or for none.
 //!
 //! Santa's intro is the rule's sound (see [`Rule::sound`]) if there is one, or [`INTRO`]. The
 //! questions are spoken with edge-tts by `scripts/voices.sh`: add one to [`QUESTIONS`] with
 //! the next number, then run it.
 
-use std::ops::Range;
 use std::time::Instant;
 
 use anyhow::{Context as _, Result};
@@ -17,8 +16,7 @@ use serde_json::json;
 
 use super::karaoke::{play, random};
 use super::{
-    Check, KEPT_AT, Rule, TRANSCRIBE_GRACE, display_name, due_crowd, each_guild, heard_by,
-    judged_today, punishment_for, spawn_round,
+    Check, KEPT_AT, Rule, TRANSCRIBE_GRACE, display_name, heard_by, punishment_for, spawn_round,
 };
 use crate::ai::jev::noul;
 use crate::app::Data;
@@ -26,9 +24,6 @@ use crate::db;
 use crate::participant::is_participant;
 use crate::punish::{self, fmt_secs};
 use crate::stats::{self, Log, kind};
-
-/// Minutes between one question and the next, picked at random so nobody can see it coming.
-const GAP_MINS: Range<u64> = 60..151;
 
 /// One question, with what counts as the right answer and Santa asking it.
 pub struct Trivia {
@@ -825,28 +820,16 @@ pub struct Pick {
     rule: &'static Rule,
 }
 
-/// Ask a question in each guild once it's time and participants are in the VC. Runs every 30
-/// seconds.
-pub async fn tick(ctx: &serenity::Context, data: &Data) -> Result<()> {
-    let Some(rule) = judged_today(data, |c| matches!(c, Check::Quiz { .. })) else {
-        return Ok(());
-    };
-    each_guild(data, "Santa's quiz", |g| maybe_ask(ctx, data, g, rule)).await
-}
-
-async fn maybe_ask(
+/// Start a Santa's quiz round for `crowd` in `channel`, posting results in `grotto`.
+pub(super) async fn start(
     ctx: &serenity::Context,
     data: &Data,
     guild_id: GuildId,
+    channel: ChannelId,
+    grotto: ChannelId,
+    crowd: Vec<UserId>,
     rule: &'static Rule,
-) -> Result<()> {
-    let Some(grotto) = data.db.guild(guild_id.get()).await?.grotto_channel_id else {
-        return Ok(()); // nowhere for the winner to pick
-    };
-    let grotto = ChannelId::new(grotto as u64);
-    let Some((channel, crowd)) = due_crowd(ctx, data, guild_id, rule, GAP_MINS, 1).await? else {
-        return Ok(());
-    };
+) {
     let trivia = &QUESTIONS[random() as usize % QUESTIONS.len()];
     let log = Log::new(
         kind::QUIZ,
@@ -856,7 +839,6 @@ async fn maybe_ask(
     let (c, d) = (ctx.clone(), data.clone());
     let round = async move { ask(&c, &d, guild_id, grotto, &crowd, rule, trivia).await };
     spawn_round(data, guild_id, channel, rule, round);
-    Ok(())
 }
 
 /// Ask `trivia`, find who in `crowd` answered it right first, and post it in `grotto`.
