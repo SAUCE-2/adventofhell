@@ -1,6 +1,6 @@
-//! [`Check::BoxingDay`]: every [`GAP_MINS`] minutes or so while at least two participants are in
-//! the monitored VC, the bot puts two of them, picked at random, in the ring: it pings them in the
-//! VC's chat and rings the bell out loud. Each then has the rule's `within` to say the meanest
+//! [`Check::BoxingDay`]: when chosen for a periodic VC interruption with at least two participants
+//! in the monitored VC, the bot puts two of them, picked at random, in the ring: it pings them in
+//! the VC's chat and rings the bell out loud. Each then has the rule's `within` to say the meanest
 //! thing they can about the other, scored by Jev. Whoever was less mean loses, and so does anyone
 //! who wasn't mean at all.
 
@@ -14,33 +14,39 @@ use serde_json::json;
 
 use super::karaoke::play;
 use super::{
-    Check, Heard, KEPT_AT, Rule, TRANSCRIBE_GRACE, broken, display_name, each_guild, hear,
-    judged_today, kept, start_pair_round,
+    Check, Heard, KEPT_AT, Rule, TRANSCRIBE_GRACE, broken, display_name, hear, kept,
+    start_pair_round,
 };
 use crate::ai::jev::noul;
 use crate::app::Data;
 use crate::punish::fmt_secs;
 use crate::stats::kind;
 
-/// Minutes between one bout and the next, picked at random so nobody can see it coming.
-const GAP_MINS: Range<u64> = 45..121;
-
 /// "Ding ding! It's Boxing Day! Check the chat, then say the meanest thing you can about your
 /// opponent." Spoken by `scripts/voices.sh`.
 const ANNOUNCEMENT: &[u8] = include_bytes!("../../assets/boxing-day.mp3");
 
-/// Start a bout in each guild once it's time and two participants are in the VC. Runs every 30
-/// seconds.
-pub async fn tick(ctx: &serenity::Context, data: &Data) -> Result<()> {
-    let Some(rule) = judged_today(data, |c| matches!(c, Check::BoxingDay { .. })) else {
-        return Ok(());
-    };
-    each_guild(data, "boxing day", |g| {
-        let bout =
-            move |c, d, channel, pair| async move { bout(&c, &d, g, channel, pair, rule).await };
-        start_pair_round(ctx, data, g, rule, GAP_MINS, kind::BOXING_DAY, bout)
-    })
-    .await
+/// Start a Boxing Day bout for two participants from `crowd` in `channel`.
+pub(super) async fn start(
+    ctx: &serenity::Context,
+    data: &Data,
+    guild_id: GuildId,
+    channel: ChannelId,
+    crowd: &[UserId],
+    rule: &'static Rule,
+) {
+    let bout = move |c, d, ch, pair| async move { bout(&c, &d, guild_id, ch, pair, rule).await };
+    start_pair_round(
+        ctx,
+        data,
+        guild_id,
+        channel,
+        crowd,
+        rule,
+        kind::BOXING_DAY,
+        bout,
+    )
+    .await;
 }
 
 /// Ring the bell for the `pair`, wait until `within` after it stops, score what each said about the other, even if they've left

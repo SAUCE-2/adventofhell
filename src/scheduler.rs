@@ -38,27 +38,7 @@ pub fn spawn_loops(ctx: serenity::Context, data: Data) {
     let (c, d) = (ctx.clone(), data.clone());
     tokio::spawn(every(Duration::from_secs(30), move || {
         let (c, d) = (c.clone(), d.clone());
-        async move { rules::bells::tick(&c, &d).await }
-    }));
-    let (c, d) = (ctx.clone(), data.clone());
-    tokio::spawn(every(Duration::from_secs(30), move || {
-        let (c, d) = (c.clone(), d.clone());
-        async move { rules::quiz::tick(&c, &d).await }
-    }));
-    let (c, d) = (ctx.clone(), data.clone());
-    tokio::spawn(every(Duration::from_secs(30), move || {
-        let (c, d) = (c.clone(), d.clone());
-        async move { rules::santa_says::tick(&c, &d).await }
-    }));
-    let (c, d) = (ctx.clone(), data.clone());
-    tokio::spawn(every(Duration::from_secs(30), move || {
-        let (c, d) = (c.clone(), d.clone());
-        async move { rules::mistletoe::tick(&c, &d).await }
-    }));
-    let (c, d) = (ctx.clone(), data.clone());
-    tokio::spawn(every(Duration::from_secs(30), move || {
-        let (c, d) = (c.clone(), d.clone());
-        async move { rules::boxing_day::tick(&c, &d).await }
+        async move { rules::tick(&c, &d).await }
     }));
     tokio::spawn(every(Duration::from_secs(30), move || {
         let (c, d) = (ctx.clone(), data.clone());

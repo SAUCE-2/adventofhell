@@ -72,7 +72,7 @@ async fn maybe_start(
     let (ctx, data) = (ctx.clone(), data.clone());
     tokio::spawn(async move {
         let result = round(&ctx, &data, guild_id, channel, singer, rule, lyrics).await;
-        data.rules.playing.remove(&guild_id);
+        data.rules.finish_round(guild_id, std::time::Instant::now());
         if let Err(e) = result {
             tracing::warn!(%guild_id, "karaoke round failed: {e:#}");
             let log = Log::new(

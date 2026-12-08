@@ -1,8 +1,8 @@
-//! [`Check::SantaSays`]: every [`GAP_MINS`] minutes or so while participants are in the monitored
-//! VC, Santa gives an order out loud. If it starts with "Santa says", every participant there has
-//! to do it; if not, nobody may. Half the time it's a trap: the order alone, or with something
-//! that sounds close ([`TRAPS`]). Now and then a real order is followed straight away by another
-//! without "Santa says" ([`FOLLOW_UP`]). Jev judges each of them from what they said in time.
+//! [`Check::SantaSays`]: when chosen for a periodic VC interruption, Santa gives an order out
+//! loud. If it starts with "Santa says", every participant there has to do it; if not, nobody may.
+//! Half the time it's a trap: the order alone, or with something that sounds close ([`TRAPS`]).
+//! Now and then a real order is followed straight away by another without "Santa says"
+//! ([`FOLLOW_UP`]). Jev judges each of them from what they said in time.
 //!
 //! Every order is something done out loud, as the bot only has transcripts. There's no "stay
 //! quiet": it can't be told apart from someone who wasn't talking anyway, so an order without
@@ -12,26 +12,22 @@
 //! orders and traps are spoken with edge-tts by `scripts/voices.sh`: add one to [`ORDERS`] or
 //! [`TRAPS`] with the next number, then run it.
 
-use std::ops::Range;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use chrono::{DateTime, Utc};
-use poise::serenity_prelude::{self as serenity, GuildId, UserId};
+use poise::serenity_prelude::{self as serenity, ChannelId, GuildId, UserId};
 use serde_json::json;
 
 use super::karaoke::{play, random};
 use super::{
-    Check, KEPT_AT, Rule, TRANSCRIBE_GRACE, broken, display_name, due_crowd, each_guild, heard_by,
-    jev_score, judged_today, quote, spawn_round,
+    Check, KEPT_AT, Rule, TRANSCRIBE_GRACE, broken, display_name, heard_by, jev_score, quote,
+    spawn_round,
 };
 use crate::ai::jev::noul;
 use crate::app::Data;
 use crate::db;
 use crate::stats::{self, Log, kind};
-
-/// Minutes between one order and the next, picked at random so nobody can see it coming.
-const GAP_MINS: Range<u64> = 45..121;
 
 /// One in this many real orders is followed by [`FOLLOW_UP`] and another order, as in the
 /// playground game: whoever's pleased they got the first one right does the second as well.
@@ -178,24 +174,15 @@ pub const ORDERS: &[Order] = &[
     o!(44, "Say how many days of Christmas there are in the song."),
 ];
 
-/// Give an order in each guild once it's time and participants are in the VC. Runs every 30
-/// seconds.
-pub async fn tick(ctx: &serenity::Context, data: &Data) -> Result<()> {
-    let Some(rule) = judged_today(data, |c| matches!(c, Check::SantaSays { .. })) else {
-        return Ok(());
-    };
-    each_guild(data, "Santa says", |g| maybe_order(ctx, data, g, rule)).await
-}
-
-async fn maybe_order(
+/// Start a Santa says round for `crowd` in `channel`.
+pub(super) async fn start(
     ctx: &serenity::Context,
     data: &Data,
     guild_id: GuildId,
+    channel: ChannelId,
+    crowd: Vec<UserId>,
     rule: &'static Rule,
-) -> Result<()> {
-    let Some((channel, crowd)) = due_crowd(ctx, data, guild_id, rule, GAP_MINS, 1).await? else {
-        return Ok(());
-    };
+) {
     let orders = pick(random(), random(), random());
     let given: Vec<_> = orders.iter().map(|(o, l)| l.give(o.does)).collect();
     let log = Log::new(
@@ -206,7 +193,6 @@ async fn maybe_order(
     let (c, d) = (ctx.clone(), data.clone());
     let round = async move { give(&c, &d, guild_id, &crowd, rule, &orders).await };
     spawn_round(data, guild_id, channel, rule, round);
-    Ok(())
 }
 
 /// The orders to give for three random numbers, each with how Santa gives it: one, with "Santa

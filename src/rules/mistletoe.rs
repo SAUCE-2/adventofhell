@@ -1,9 +1,7 @@
-//! [`Check::Mistletoe`]: every [`GAP_MINS`] minutes or so while at least two participants are in
-//! the monitored VC, the bot hangs mistletoe over two of them, picked at random: it pings them in
-//! the VC's chat and says so out loud. Each then has the rule's `within` to say something nice to
-//! the other, judged by Jev.
-
-use std::ops::Range;
+//! [`Check::Mistletoe`]: when chosen for a periodic VC interruption with at least two participants
+//! in the monitored VC, the bot hangs mistletoe over two of them, picked at random: it pings them
+//! in the VC's chat and says so out loud. Each then has the rule's `within` to say something nice
+//! to the other, judged by Jev.
 
 use anyhow::{Context as _, Result};
 use chrono::Utc;
@@ -11,34 +9,37 @@ use poise::serenity_prelude::{self as serenity, ChannelId, GuildId, UserId};
 use serde_json::json;
 
 use super::karaoke::play;
-use super::{
-    Check, Rule, TRANSCRIBE_GRACE, display_name, each_guild, judge_said, judged_today,
-    start_pair_round,
-};
+use super::{Check, Rule, TRANSCRIBE_GRACE, display_name, judge_said, start_pair_round};
 use crate::ai::jev::noul;
 use crate::app::Data;
 use crate::punish::fmt_secs;
 use crate::stats::kind;
 
-/// Minutes between one hanging and the next, picked at random so nobody can see it coming.
-const GAP_MINS: Range<u64> = 45..121;
-
 /// "Ho ho ho! Look who's under the mistletoe! Check the chat, then say something nice to each
 /// other." Generated once with edge-tts (en-GB-RyanNeural, as `scripts/quiz-voices.sh` does).
 const ANNOUNCEMENT: &[u8] = include_bytes!("../../assets/mistletoe.mp3");
 
-/// Hang the mistletoe in each guild once it's time and two participants are in the VC. Runs
-/// every 30 seconds.
-pub async fn tick(ctx: &serenity::Context, data: &Data) -> Result<()> {
-    let Some(rule) = judged_today(data, |c| matches!(c, Check::Mistletoe { .. })) else {
-        return Ok(());
-    };
-    each_guild(data, "mistletoe", |g| {
-        let hang =
-            move |c, d, channel, pair| async move { hang(&c, &d, g, channel, pair, rule).await };
-        start_pair_round(ctx, data, g, rule, GAP_MINS, kind::MISTLETOE, hang)
-    })
-    .await
+/// Start a mistletoe round for two participants from `crowd` in `channel`.
+pub(super) async fn start(
+    ctx: &serenity::Context,
+    data: &Data,
+    guild_id: GuildId,
+    channel: ChannelId,
+    crowd: &[UserId],
+    rule: &'static Rule,
+) {
+    let hang = move |c, d, ch, pair| async move { hang(&c, &d, guild_id, ch, pair, rule).await };
+    start_pair_round(
+        ctx,
+        data,
+        guild_id,
+        channel,
+        crowd,
+        rule,
+        kind::MISTLETOE,
+        hang,
+    )
+    .await;
 }
 
 /// Tell the `pair` in `channel`'s chat and out loud, wait, and judge each on what they said to
