@@ -9,6 +9,10 @@ use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextPar
 /// Less than this much audio (0.3s) is treated as silence.
 const MIN_SAMPLES: usize = 16_000 * 3 / 10;
 
+/// Trailing silence (0.5s) appended before Whisper runs, so abrupt ends (e.g. a segment flushed on
+/// leave or cut by Discord's VAD) don't clip the last word.
+const TAIL_SILENCE_SAMPLES: usize = 16_000 / 2;
+
 #[derive(Clone)]
 pub struct Stt {
     ctx: Arc<WhisperContext>,
@@ -34,7 +38,7 @@ impl Stt {
         let ctx = self.ctx.clone();
         tokio::task::spawn_blocking(move || {
             let started = std::time::Instant::now();
-            let audio = to_f32(&pcm);
+            let audio = padded_f32(&pcm, TAIL_SILENCE_SAMPLES);
             let mut state = ctx.create_state()?;
             let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
             params.set_language(Some("en"));
@@ -56,8 +60,11 @@ impl Stt {
     }
 }
 
-pub fn to_f32(pcm: &[i16]) -> Vec<f32> {
-    pcm.iter().map(|&s| s as f32 / 32768.0).collect()
+pub fn padded_f32(pcm: &[i16], pad_samples: usize) -> Vec<f32> {
+    let mut out = Vec::with_capacity(pcm.len() + pad_samples);
+    out.extend(pcm.iter().map(|&s| s as f32 / 32768.0));
+    out.resize(pcm.len() + pad_samples, 0.0);
+    out
 }
 
 #[cfg(test)]
@@ -86,6 +93,17 @@ mod tests {
 
     #[test]
     fn pcm_scaling() {
-        assert_eq!(super::to_f32(&[0, 16384, -32768]), vec![0.0, 0.5, -1.0]);
+        assert_eq!(
+            super::padded_f32(&[0, 16384, -32768], 0),
+            vec![0.0, 0.5, -1.0]
+        );
+    }
+
+    #[test]
+    fn pads_trailing_silence() {
+        assert_eq!(
+            super::padded_f32(&[16384, -32768], 3),
+            vec![0.5, -1.0, 0.0, 0.0, 0.0]
+        );
     }
 }
