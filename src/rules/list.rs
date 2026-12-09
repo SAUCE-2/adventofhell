@@ -128,6 +128,8 @@ pub const RULES: &[Rule] = &[
         },
         check: Check::SayOnLeave {
             within: Duration::from_secs(30),
+            last: 3,
+            lookback: Duration::from_secs(5 * 60),
             what: "\"Merry Christmas\"",
         },
     },
