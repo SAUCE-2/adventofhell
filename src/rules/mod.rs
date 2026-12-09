@@ -83,9 +83,12 @@ pub enum Check {
     /// has `within` to say something nice to the other. See [`mistletoe`].
     Mistletoe { within: Duration },
     /// On leaving the monitored VC, a participant must have said `what` out loud in the `within`
-    /// before. Jev is asked whether they did, from everything they said in that time.
+    /// before, or in at least the `last` things they said within `lookback` (so a slow disconnect
+    /// after saying goodbye still counts). Jev is asked whether they did, from those transcripts.
     SayOnLeave {
         within: Duration,
+        last: usize,
+        lookback: Duration,
         /// What they have to say, as Jev and the naughty list are told it.
         what: &'static str,
     },
@@ -522,29 +525,44 @@ pub async fn on_leave(
     }
     let left = Utc::now();
     for rule in in_force(data.today()) {
-        let Check::SayOnLeave { within, what } = rule.check else {
+        let Check::SayOnLeave {
+            within,
+            last,
+            lookback,
+            what,
+        } = rule.check
+        else {
             continue;
         };
         let (ctx, data) = (ctx.clone(), data.clone());
         tokio::spawn(async move {
-            // shortcut: counts from `within` before leaving even if the bot started hearing
+            // shortcut: counts from `lookback` before leaving even if the bot started hearing
             // later; only matters for someone who brings the bot in and leaves straight away.
-            let heard = left - within..left + TRANSCRIBE_GRACE;
+            let since = left - lookback.max(within);
+            let until = left + TRANSCRIBE_GRACE;
             tokio::time::sleep(TRANSCRIBE_GRACE).await; // for the last thing said to be logged
             let question = say_question(within, "before leaving it", what);
             let secs = within.as_secs();
             let broke = format!("didn't say {what} in the {secs}s before leaving the VC");
-            let result = judge_said(
-                &ctx,
-                &data,
-                guild_id,
-                user,
-                rule,
-                heard,
-                question,
-                json!({}),
-                &broke,
-            );
+            let result = async {
+                let lines = data
+                    .db
+                    .heard_since(guild_id.get(), user.get(), &db::fmt_time(since))
+                    .await?;
+                let lines = leave_lines(heard_by(lines, until), left - within, last);
+                judge_lines(
+                    &ctx,
+                    &data,
+                    guild_id,
+                    user,
+                    rule,
+                    lines,
+                    question,
+                    json!({}),
+                    &broke,
+                )
+                .await
+            };
             if let Err(e) = result.await {
                 tracing::warn!(%guild_id, %user, rule = rule.id, "checking failed: {e:#}");
             }
@@ -637,13 +655,36 @@ async fn hear(
     rule: &Rule,
     heard: Range<DateTime<Utc>>,
     question: crate::ai::jev::Question,
-    mut state: serde_json::Value,
+    state: serde_json::Value,
 ) -> Result<Option<Heard>> {
     let lines = data
         .db
         .heard_since(guild_id.get(), user.get(), &db::fmt_time(heard.start))
         .await?;
-    let lines = heard_by(lines, heard.end);
+    hear_lines(
+        ctx,
+        data,
+        guild_id,
+        user,
+        rule,
+        heard_by(lines, heard.end),
+        question,
+        state,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn hear_lines(
+    ctx: &serenity::Context,
+    data: &Data,
+    guild_id: GuildId,
+    user: UserId,
+    rule: &Rule,
+    lines: Vec<(String, String)>,
+    question: crate::ai::jev::Question,
+    mut state: serde_json::Value,
+) -> Result<Option<Heard>> {
     if lines.is_empty() {
         let lines = vec![];
         return Ok(Some(Heard { score: 0.0, lines }));
@@ -686,8 +727,38 @@ async fn judge_said(
     let Some(h) = hear(ctx, data, guild_id, user, rule, heard, question, state).await? else {
         return Ok(());
     };
+    finish_judge(ctx, data, guild_id, user, rule, &h, broke).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn judge_lines(
+    ctx: &serenity::Context,
+    data: &Data,
+    guild_id: GuildId,
+    user: UserId,
+    rule: &Rule,
+    lines: Vec<(String, String)>,
+    question: crate::ai::jev::Question,
+    state: serde_json::Value,
+    broke: &str,
+) -> Result<()> {
+    let Some(h) = hear_lines(ctx, data, guild_id, user, rule, lines, question, state).await? else {
+        return Ok(());
+    };
+    finish_judge(ctx, data, guild_id, user, rule, &h, broke).await
+}
+
+async fn finish_judge(
+    ctx: &serenity::Context,
+    data: &Data,
+    guild_id: GuildId,
+    user: UserId,
+    rule: &Rule,
+    h: &Heard,
+    broke: &str,
+) -> Result<()> {
     if h.kept() {
-        kept(data, guild_id, user, rule, &h).await;
+        kept(data, guild_id, user, rule, h).await;
         return Ok(());
     }
     let why = format!("{broke}. {}", h.said());
@@ -725,6 +796,22 @@ fn heard_by(mut lines: Vec<(String, String)>, end: DateTime<Utc>) -> Vec<(String
     let end = db::fmt_time(end); // fixed-width UTC, so it sorts as text
     lines.retain(|(_, at)| *at <= end);
     lines
+}
+
+/// Lines to judge on leaving: everything from `within_start` onwards, or at least the last `last`
+/// lines (from an already bounded lookback) so a delayed disconnect after a goodbye still counts.
+fn leave_lines(
+    mut lines: Vec<(String, String)>,
+    within_start: DateTime<Utc>,
+    last: usize,
+) -> Vec<(String, String)> {
+    let since = db::fmt_time(within_start);
+    let in_window = lines
+        .iter()
+        .position(|(_, at)| *at >= since)
+        .unwrap_or(lines.len());
+    let start = in_window.min(lines.len().saturating_sub(last));
+    lines.split_off(start)
 }
 
 /// Longest quote posted, in characters, so a naughty list post stays under Discord's 2000.
@@ -1180,5 +1267,41 @@ mod tests {
             );
             assert!(text.ends_with("just something someone said."), "{text}");
         }
+    }
+
+    #[test]
+    fn leave_lines_keeps_the_window_and_at_least_the_last_few() {
+        let t = |secs: i64| DateTime::from_timestamp(1_700_000_000 + secs, 0).unwrap();
+        let line = |text: &str, secs: i64| (text.to_owned(), db::fmt_time(t(secs)));
+        let texts =
+            |v: Vec<(String, String)>| -> Vec<String> { v.into_iter().map(|(s, _)| s).collect() };
+
+        // Silent for 90s before leaving (e.g. PC shutdown): still sees the last 3 things said.
+        let lines = vec![
+            line("earlier", 0),
+            line("goodnight", 10),
+            line("merry christmas", 20),
+            line("see ya", 30),
+        ];
+        assert_eq!(
+            texts(leave_lines(lines.clone(), t(90), 3)),
+            ["goodnight", "merry christmas", "see ya"]
+        );
+
+        // One line inside the 30s window, older ones before it: fills up to the last 3.
+        assert_eq!(
+            texts(leave_lines(lines.clone(), t(25), 3)),
+            ["goodnight", "merry christmas", "see ya"]
+        );
+
+        // More than 3 lines inside the 30s window: keeps every line in the window.
+        assert_eq!(
+            texts(leave_lines(lines, t(0), 3)),
+            ["earlier", "goodnight", "merry christmas", "see ya"]
+        );
+
+        // Fewer than 3 lines total, and empty.
+        assert_eq!(texts(leave_lines(vec![line("bye", 0)], t(90), 3)), ["bye"]);
+        assert!(leave_lines(vec![], t(90), 3).is_empty());
     }
 }
