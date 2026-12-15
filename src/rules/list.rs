@@ -170,4 +170,80 @@ pub const RULES: &[Rule] = &[
             within: Duration::from_secs(30),
         },
     },
+    Rule {
+        id: "toast-to-santa",
+        name: "Toast to Santa",
+        description: "Every so often I'll call a **toast to Santa** in the VC. Everyone there has \
+                  **15 seconds** to raise a toast out loud (e.g. \"Cheers, Santa!\"). Anyone who \
+                  misses — and whoever's **last** to toast when at least two of you do — goes on \
+                  the naughty list.",
+        from: day(10),
+        until: None,
+        punishment: Punishment {
+            kind: Kind::Mute,
+            secs: 30,
+        },
+        check: Check::Toast {
+            within: Duration::from_secs(15),
+        },
+    },
+    Rule {
+        id: "elfs-rhyme",
+        name: "Elf's rhyme",
+        description: "Every so often I'll pick one of you in the VC and drop a Christmas **word** \
+                  in the VC's chat. You have **20 seconds** to come up with a **2-line Christmas \
+                  rhyme** using that word, out loud.",
+        from: day(11),
+        until: None,
+        punishment: Punishment {
+            kind: Kind::Mute,
+            secs: 60,
+        },
+        check: Check::ElfsRhyme {
+            within: Duration::from_secs(20),
+        },
+    },
+    Rule {
+        id: "festive-check-in",
+        name: "Festive check-in",
+        description: "Once a day I'll call for a **photo** of something specific in the grotto. \
+                  Everyone has **6 hours** to post a photo showing it there.",
+        from: day(12),
+        until: None,
+        punishment: Punishment {
+            kind: Kind::Timeout,
+            secs: 5 * 60,
+        },
+        check: Check::PhotoCheckIn {
+            within: Duration::from_secs(6 * 60 * 60),
+        },
+    },
+    Rule {
+        id: "dear-santa",
+        name: "Dear Santa",
+        description: "Once a week, before Sunday night, everyone must post a short **Christmas \
+                  wish, poem or haiku** to Santa in the grotto.",
+        from: day(13),
+        until: None,
+        punishment: Punishment {
+            kind: Kind::Timeout,
+            secs: 10 * 60,
+        },
+        check: Check::DearSanta,
+    },
+    Rule {
+        id: "grinchs-tax",
+        name: "The Grinch's tax",
+        description: "Once a day I'll drop a **🎄** in the grotto. Everyone has **6 hours** to \
+                  react to it with **🎄**.",
+        from: day(14),
+        until: None,
+        punishment: Punishment {
+            kind: Kind::Timeout,
+            secs: 2 * 60,
+        },
+        check: Check::GrinchTax {
+            within: Duration::from_secs(6 * 60 * 60),
+        },
+    },
 ];

@@ -42,6 +42,18 @@ pub struct PenaltyRow {
     pub applied: bool,
 }
 
+/// One persisted `#grotto` challenge round (daily or weekly).
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct GrottoRound {
+    pub id: i64,
+    pub guild_id: i64,
+    pub rule_id: String,
+    pub period: String,
+    pub message_id: i64,
+    pub prompt: String,
+    pub ends_at: String,
+}
+
 impl PenaltyRow {
     /// Still in force at `now`.
     pub fn active(&self, now: DateTime<Utc>) -> bool {
@@ -485,6 +497,126 @@ impl Db {
             .await?;
         Ok(())
     }
+
+    // ---- grotto rounds ----
+
+    /// Has a `#grotto` round for `(guild_id, rule_id, period)` already been started?
+    pub async fn has_grotto_round(
+        &self,
+        guild_id: u64,
+        rule_id: &str,
+        period: &str,
+    ) -> Result<bool> {
+        let (n,): (i64,) = sqlx::query_as(
+            "SELECT count(*) FROM grotto_rounds WHERE guild_id = ? AND rule_id = ? AND period = ?",
+        )
+        .bind(guild_id as i64)
+        .bind(rule_id)
+        .bind(period)
+        .fetch_one(&self.0)
+        .await?;
+        Ok(n > 0)
+    }
+
+    /// Record a newly posted `#grotto` round. Returns its row id, or `None` if that period already
+    /// exists.
+    pub async fn start_grotto_round(
+        &self,
+        guild_id: u64,
+        rule_id: &str,
+        period: &str,
+        message_id: u64,
+        prompt: &str,
+        ends_at: DateTime<Utc>,
+    ) -> Result<Option<i64>> {
+        let res = sqlx::query(
+            "INSERT OR IGNORE INTO grotto_rounds
+                 (guild_id, rule_id, period, message_id, prompt, ends_at)
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(guild_id as i64)
+        .bind(rule_id)
+        .bind(period)
+        .bind(message_id as i64)
+        .bind(prompt)
+        .bind(fmt_time(ends_at))
+        .execute(&self.0)
+        .await?;
+        Ok((res.rows_affected() > 0).then(|| res.last_insert_rowid()))
+    }
+
+    /// Unsettled `#grotto` rounds in `guild_id` whose deadline hasn't passed at `now`.
+    pub async fn active_grotto_rounds(
+        &self,
+        guild_id: u64,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<GrottoRound>> {
+        Ok(sqlx::query_as(
+            "SELECT id, guild_id, rule_id, period, message_id, prompt, ends_at
+             FROM grotto_rounds
+             WHERE guild_id = ? AND settled = 0 AND ends_at > ?
+             ORDER BY id",
+        )
+        .bind(guild_id as i64)
+        .bind(fmt_time(now))
+        .fetch_all(&self.0)
+        .await?)
+    }
+
+    /// Unsettled `#grotto` rounds across all guilds whose deadline has passed by `now`.
+    pub async fn due_grotto_rounds(&self, now: DateTime<Utc>) -> Result<Vec<GrottoRound>> {
+        Ok(sqlx::query_as(
+            "SELECT id, guild_id, rule_id, period, message_id, prompt, ends_at
+             FROM grotto_rounds
+             WHERE settled = 0 AND ends_at <= ?
+             ORDER BY id",
+        )
+        .bind(fmt_time(now))
+        .fetch_all(&self.0)
+        .await?)
+    }
+
+    /// Mark `user_id` as having completed `round_id`. Returns `true` the first time.
+    pub async fn mark_grotto_done(&self, round_id: i64, user_id: u64) -> Result<bool> {
+        let n = sqlx::query("INSERT OR IGNORE INTO grotto_done (round_id, user_id) VALUES (?, ?)")
+            .bind(round_id)
+            .bind(user_id as i64)
+            .execute(&self.0)
+            .await?
+            .rows_affected();
+        Ok(n > 0)
+    }
+
+    /// Has `user_id` already completed `round_id`?
+    pub async fn is_grotto_done(&self, round_id: i64, user_id: u64) -> Result<bool> {
+        let (n,): (i64,) =
+            sqlx::query_as("SELECT count(*) FROM grotto_done WHERE round_id = ? AND user_id = ?")
+                .bind(round_id)
+                .bind(user_id as i64)
+                .fetch_one(&self.0)
+                .await?;
+        Ok(n > 0)
+    }
+
+    /// All users who completed `round_id`.
+    pub async fn grotto_done_users(&self, round_id: i64) -> Result<Vec<u64>> {
+        let rows: Vec<(i64,)> =
+            sqlx::query_as("SELECT user_id FROM grotto_done WHERE round_id = ?")
+                .bind(round_id)
+                .fetch_all(&self.0)
+                .await?;
+        Ok(rows.into_iter().map(|(u,)| u as u64).collect())
+    }
+
+    /// Mark `round_id` as settled so it won't be judged again. Returns `true` the first time.
+    pub async fn settle_grotto_round(&self, round_id: i64) -> Result<bool> {
+        let n = sqlx::query("UPDATE grotto_rounds SET settled = 1 WHERE id = ? AND settled = 0")
+            .bind(round_id)
+            .execute(&self.0)
+            .await?
+            .rows_affected();
+        Ok(n > 0)
+    }
 }
 
 #[cfg(test)]
@@ -652,5 +784,47 @@ mod tests {
             !db.mark_announced(2, "r").await.unwrap(),
             "other guilds keep theirs"
         );
+    }
+
+    #[tokio::test]
+    async fn grotto_rounds_lifecycle() {
+        let db = db().await;
+        let now = Utc::now();
+        let later = now + Duration::hours(6);
+        assert!(!db.has_grotto_round(1, "photo", "2026-12-15").await.unwrap());
+        let id = db
+            .start_grotto_round(1, "photo", "2026-12-15", 99, "something red", later)
+            .await
+            .unwrap()
+            .expect("inserted");
+        assert!(db.has_grotto_round(1, "photo", "2026-12-15").await.unwrap());
+        assert_eq!(
+            db.start_grotto_round(1, "photo", "2026-12-15", 100, "dup", later)
+                .await
+                .unwrap(),
+            None,
+            "unique per guild, rule and period"
+        );
+
+        let active = db.active_grotto_rounds(1, now).await.unwrap();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].id, id);
+        assert_eq!(active[0].prompt, "something red");
+        assert!(db.active_grotto_rounds(2, now).await.unwrap().is_empty());
+        assert!(db.due_grotto_rounds(now).await.unwrap().is_empty());
+
+        assert!(!db.is_grotto_done(id, 7).await.unwrap());
+        assert!(db.mark_grotto_done(id, 7).await.unwrap());
+        assert!(!db.mark_grotto_done(id, 7).await.unwrap(), "marked once");
+        assert!(db.is_grotto_done(id, 7).await.unwrap());
+        assert_eq!(db.grotto_done_users(id).await.unwrap(), vec![7]);
+
+        let due = db.due_grotto_rounds(later).await.unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].id, id);
+        assert!(db.settle_grotto_round(id).await.unwrap());
+        assert!(!db.settle_grotto_round(id).await.unwrap(), "settled once");
+        assert!(db.due_grotto_rounds(later).await.unwrap().is_empty());
+        assert!(db.active_grotto_rounds(1, now).await.unwrap().is_empty());
     }
 }

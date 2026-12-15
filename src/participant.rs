@@ -31,6 +31,33 @@ pub async fn is_participant(
     })
 }
 
+/// Every non-bot member in `guild_id` who holds `participant_role`.
+pub async fn all(
+    ctx: &serenity::Context,
+    guild_id: GuildId,
+    participant_role: Option<i64>,
+) -> Result<Vec<UserId>> {
+    if participant_role.is_none() {
+        return Ok(Vec::new());
+    }
+    let mut users = Vec::new();
+    let mut after = None;
+    loop {
+        let page = guild_id.members(ctx, Some(1000), after).await?;
+        let full = page.len() == 1000;
+        after = page.last().map(|m| m.user.id);
+        for m in page {
+            if !m.user.bot && holds(participant_role, &m.roles) {
+                users.push(m.user.id);
+            }
+        }
+        if !full {
+            break;
+        }
+    }
+    Ok(users)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

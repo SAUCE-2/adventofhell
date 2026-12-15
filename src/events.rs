@@ -25,10 +25,12 @@ pub async fn handle(ctx: &serenity::Context, event: &FullEvent, data: &Data) -> 
             // A timed-out winner's message is deleted, so it picks nobody.
             if !punish::on_message(ctx, data, new_message).await? {
                 rules::quiz::on_message(ctx, data, new_message).await?;
+                rules::grotto::on_message(ctx, data, new_message).await?;
             }
         }
         FullEvent::ReactionAdd { add_reaction } => {
             punish::on_reaction(ctx, data, add_reaction).await?;
+            rules::grotto::on_reaction(ctx, data, add_reaction).await?;
         }
         FullEvent::VoiceStateUpdate { old, new } => on_voice(ctx, data, old.as_ref(), new).await?,
         _ => {}

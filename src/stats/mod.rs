@@ -67,6 +67,12 @@ pub mod kind {
     pub const MISTLETOE: &str = "mistletoe";
     /// Two participants were put in a Boxing Day bout: `{rule, pair}`.
     pub const BOXING_DAY: &str = "boxing_day";
+    /// A toast to Santa was called in VC: `{rule, crowd}`.
+    pub const TOAST: &str = "toast";
+    /// Someone was picked for Elf's Rhyme: `{rule, word}` (about the picked participant).
+    pub const ELFS_RHYME: &str = "elfs_rhyme";
+    /// A `#grotto` challenge round started: `{rule, period, prompt, message_id, ends_at}`.
+    pub const GROTTO_ROUND: &str = "grotto_round";
     /// The hot potato was handed out, to the participant it's about: `{rule, crowd}` (`crowd`:
     /// the participants it was handed to one of).
     pub const HOT_POTATO: &str = "hot_potato";

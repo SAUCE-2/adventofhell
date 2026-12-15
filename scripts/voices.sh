@@ -24,3 +24,5 @@ say "Santa says:" assets/santa-says/santa-says.mp3
 say_all o src/rules/santa_says.rs assets/santa-says
 say_all trap src/rules/santa_says.rs assets/santa-says/traps
 say "Ding ding! It's Boxing Day! Check the chat, then say the meanest thing you can about your opponent." assets/boxing-day.mp3
+say "Raise your glasses! A toast to Santa! Last one to cheer goes on the naughty list." assets/toast.mp3
+say "Ho ho ho! Elf's rhyme! Check the chat for your word, then give me a two-line Christmas rhyme." assets/elfs-rhyme.mp3
