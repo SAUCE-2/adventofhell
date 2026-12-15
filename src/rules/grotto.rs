@@ -5,6 +5,7 @@
 
 use std::collections::HashSet;
 use std::io::Cursor;
+use std::ops::Range;
 
 use anyhow::{Context as _, Result};
 use chrono::{DateTime, Datelike, Duration as ChronoDuration, NaiveTime, Timelike, Utc};
@@ -24,8 +25,9 @@ use crate::db::{self, GrottoRound};
 use crate::participant::{self, is_participant};
 use crate::stats::{self, Log, kind};
 
-/// Earliest local hour at which daily/weekly `#grotto` rounds are posted.
-const START_HOUR: u32 = 10;
+/// Minimum time between any two `#grotto` challenge posts in the same guild, so even after a late
+/// restart or deploy they never fire back-to-back.
+const MIN_GAP: ChronoDuration = ChronoDuration::hours(2);
 
 /// Emoji participants must react with for [`Check::GrinchTax`].
 pub const TAX_EMOJI: &str = "🎄";
@@ -67,18 +69,24 @@ async fn start_due(ctx: &serenity::Context, data: &Data, guild_id: GuildId) -> R
     let grotto = ChannelId::new(grotto as u64);
     let role = RoleId::new(role as u64);
     let now_utc = Utc::now();
+    let last_post = data
+        .db
+        .last_logged_at(guild_id.get(), kind::GROTTO_ROUND)
+        .await?;
     let local = now_utc.with_timezone(&data.cfg.tz);
-    if local.hour() < START_HOUR {
-        return Ok(());
-    }
     for rule in in_force(local.date_naive()) {
-        if let Err(e) = maybe_start_rule(ctx, data, guild_id, grotto, role, rule, now_utc).await {
-            tracing::warn!(%guild_id, rule = rule.id, "starting grotto round failed: {e:#}");
+        match maybe_start_rule(ctx, data, guild_id, grotto, role, rule, now_utc, last_post).await {
+            Ok(true) => break, // at most one grotto post per tick; MIN_GAP spaces the rest
+            Ok(false) => {}
+            Err(e) => {
+                tracing::warn!(%guild_id, rule = rule.id, "starting grotto round failed: {e:#}");
+            }
         }
     }
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn maybe_start_rule(
     ctx: &serenity::Context,
     data: &Data,
@@ -87,17 +95,23 @@ async fn maybe_start_rule(
     role: RoleId,
     rule: &Rule,
     now_utc: DateTime<Utc>,
-) -> Result<()> {
+    last_post: Option<DateTime<Utc>>,
+) -> Result<bool> {
     let local = now_utc.with_timezone(&data.cfg.tz);
     let Some(spec) = round_spec(rule, local, now_utc, data.jev.is_some()) else {
-        return Ok(());
+        return Ok(false);
     };
+    let local_minute = local.hour() * 60 + local.minute();
+    let target_minute = start_minute(guild_id.get(), rule.id, &spec.period, spec.window);
+    if !can_start_now(local_minute, target_minute, last_post, now_utc) {
+        return Ok(false);
+    }
     if data
         .db
         .has_grotto_round(guild_id.get(), rule.id, &spec.period)
         .await?
     {
-        return Ok(());
+        return Ok(false);
     }
     let post = serenity::CreateMessage::new()
         .content(format!("<@&{role}> {}", spec.announcement))
@@ -130,7 +144,7 @@ async fn maybe_start_rule(
     )
     .channel(grotto);
     stats::record(data, guild_id, log).await;
-    Ok(())
+    Ok(true)
 }
 
 struct RoundSpec {
@@ -138,6 +152,34 @@ struct RoundSpec {
     prompt: String,
     ends_at: DateTime<Utc>,
     announcement: String,
+    /// Local-time window (minutes from midnight) in which this rule picks its start time.
+    window: Range<u32>,
+}
+
+/// Deterministic minute inside `window` for `(guild_id, rule_id, period)` so restarts don't shift
+/// today's schedule.
+fn start_minute(guild_id: u64, rule_id: &str, period: &str, window: Range<u32>) -> u32 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for byte in guild_id
+        .to_le_bytes()
+        .into_iter()
+        .chain(rule_id.bytes())
+        .chain(period.bytes())
+    {
+        hash ^= byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    let span = (window.end - window.start).max(1) as u64;
+    window.start + (hash % span) as u32
+}
+
+fn can_start_now(
+    local_minute: u32,
+    target_minute: u32,
+    last_post: Option<DateTime<Utc>>,
+    now_utc: DateTime<Utc>,
+) -> bool {
+    local_minute >= target_minute && last_post.is_none_or(|t| now_utc - t >= MIN_GAP)
 }
 
 fn round_spec(
@@ -159,6 +201,7 @@ fn round_spec(
                     "📸 **Festive Check-In!** Post a photo of **{prompt}** in this channel before \
                      <t:{ts}:t> (<t:{ts}:R>), or go on the naughty list."
                 ),
+                window: 12 * 60..15 * 60,
             })
         }
         Check::DearSanta if has_jev => {
@@ -172,6 +215,7 @@ fn round_spec(
                     "✉️ **Dear Santa!** Post a short Christmas wish, poem or haiku to Santa in \
                      this channel before <t:{ts}:f> (<t:{ts}:R>), or go on the naughty list."
                 ),
+                window: 10 * 60..12 * 60,
             })
         }
         Check::GrinchTax { within } => {
@@ -185,6 +229,7 @@ fn round_spec(
                     "{TAX_EMOJI} **The Grinch's Tax!** React to this message with {TAX_EMOJI} \
                      before <t:{ts}:t> (<t:{ts}:R>), or go on the naughty list."
                 ),
+                window: 16 * 60..19 * 60,
             })
         }
         _ => None,
@@ -608,5 +653,25 @@ mod tests {
         let dt = dq["instructions"].as_str().unwrap();
         assert!(dt.contains("Dear Santa"), "{dt}");
         assert!(dt.ends_with("just something someone wrote."), "{dt}");
+    }
+
+    #[test]
+    fn grotto_rounds_stagger_by_window_and_cooldown() {
+        let m1 = start_minute(1, "festive-check-in", "2026-12-15", 12 * 60..15 * 60);
+        let m2 = start_minute(1, "festive-check-in", "2026-12-15", 12 * 60..15 * 60);
+        assert_eq!(m1, m2, "deterministic across restarts");
+        assert!((12 * 60..15 * 60).contains(&m1));
+
+        let now = Utc::now();
+        assert!(!can_start_now(m1 - 1, m1, None, now), "before window time");
+        assert!(can_start_now(m1, m1, None, now), "at window time");
+        assert!(
+            !can_start_now(m1, m1, Some(now - ChronoDuration::minutes(90)), now),
+            "within 2h cooldown"
+        );
+        assert!(
+            can_start_now(m1, m1, Some(now - ChronoDuration::hours(2)), now),
+            "after 2h cooldown"
+        );
     }
 }

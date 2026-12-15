@@ -193,6 +193,21 @@ impl Db {
         Ok(n > 0)
     }
 
+    /// When `kind` was last logged in `guild_id`, if ever.
+    pub async fn last_logged_at(
+        &self,
+        guild_id: u64,
+        kind: &str,
+    ) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+        let at: Option<Option<String>> =
+            sqlx::query_scalar("SELECT max(at) FROM activity_log WHERE guild_id = ? AND kind = ?")
+                .bind(guild_id as i64)
+                .bind(kind)
+                .fetch_optional(&self.0)
+                .await?;
+        Ok(at.flatten().and_then(|s| db::parse_time(&s)))
+    }
+
     /// Participants' finished sessions in voice channel `channel_id` that ended from `since` on,
     /// as `(ended at, secs)`.
     pub async fn vc_sessions(
@@ -308,6 +323,8 @@ mod tests {
                 .await
                 .unwrap()
         );
+        assert!(db.last_logged_at(1, kind::KARAOKE).await.unwrap().is_some());
+        assert!(db.last_logged_at(2, kind::KARAOKE).await.unwrap().is_none());
 
         let session = |ch: u64, p: bool| {
             Log::new(kind::VC_SESSION, json!({ "secs": 90 }))
