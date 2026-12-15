@@ -5,6 +5,7 @@
 pub mod bells;
 pub mod boxing_day;
 pub mod elfs_rhyme;
+pub mod finish_carol;
 pub mod grotto;
 pub mod hot_potato;
 pub mod karaoke;
@@ -123,6 +124,10 @@ pub enum Check {
     /// Once a day the bot posts a festive tree in `#grotto`; every participant must react to it
     /// with 🎄 within `within`. See [`grotto`].
     GrinchTax { within: Duration },
+    /// Every so often the bot drops the first line of a classic Christmas song in the VC's chat;
+    /// every participant there has `within` to sing or say the next line out loud. See
+    /// [`finish_carol`].
+    FinishCarol { within: Duration },
 }
 
 impl Check {
@@ -295,9 +300,10 @@ fn eligible_periodic(
         .filter(|r| match r.check {
             Check::SilenceOnBells { .. } => crowd_len >= 1,
             Check::Quiz { .. } => can_judge && has_grotto && crowd_len >= 1,
-            Check::SantaSays { .. } | Check::Toast { .. } | Check::ElfsRhyme { .. } => {
-                can_judge && crowd_len >= 1
-            }
+            Check::SantaSays { .. }
+            | Check::Toast { .. }
+            | Check::ElfsRhyme { .. }
+            | Check::FinishCarol { .. } => can_judge && crowd_len >= 1,
             Check::Mistletoe { .. } | Check::BoxingDay { .. } => can_judge && crowd_len >= 2,
             Check::SayOnJoin { .. }
             | Check::Karaoke { .. }
@@ -377,6 +383,9 @@ async fn start_periodic(
         }
         Check::ElfsRhyme { .. } => {
             elfs_rhyme::start(ctx, data, guild_id, channel, &crowd, rule).await;
+        }
+        Check::FinishCarol { .. } => {
+            finish_carol::start(ctx, data, guild_id, channel, crowd, rule).await;
         }
         Check::SayOnJoin { .. }
         | Check::Karaoke { .. }
@@ -1163,6 +1172,17 @@ mod tests {
                 "elfs-rhyme",
             ],
             "day 14 includes toast and elf's rhyme, never grotto rules"
+        );
+        assert_eq!(
+            ids(15, true, false, 1),
+            [
+                "silent-night",
+                "santa-says",
+                "toast-to-santa",
+                "elfs-rhyme",
+                "finish-the-carol",
+            ],
+            "day 15 adds finish-the-carol for 1+ participant without needing grotto"
         );
         assert!(ids(2, true, true, 5).is_empty(), "none in force on day 2");
     }

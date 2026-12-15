@@ -246,4 +246,20 @@ pub const RULES: &[Rule] = &[
             within: Duration::from_secs(6 * 60 * 60),
         },
     },
+    Rule {
+        id: "finish-the-carol",
+        name: "Finish the carol",
+        description: "Every so often I'll drop the first line of a classic Christmas song in the \
+                  VC's chat. Everyone in the VC has **15 seconds** to sing or say the next line \
+                  out loud.",
+        from: day(15),
+        until: None,
+        punishment: Punishment {
+            kind: Kind::Mute,
+            secs: 30,
+        },
+        check: Check::FinishCarol {
+            within: Duration::from_secs(15),
+        },
+    },
 ];
