@@ -25,12 +25,13 @@ use crate::stats::{self, Log, kind};
 /// Spoken by `scripts/voices.sh`.
 const ANNOUNCEMENT: &[u8] = include_bytes!("../../assets/toast.mp3");
 
-/// Start a Toast to Santa round for `crowd` in `channel`.
+/// Start a Toast to Santa round for `crowd` in `channel`, posting in `chat`.
 pub(super) async fn start(
     ctx: &serenity::Context,
     data: &Data,
     guild_id: GuildId,
     channel: ChannelId,
+    chat: ChannelId,
     crowd: Vec<UserId>,
     rule: &'static Rule,
 ) {
@@ -38,7 +39,7 @@ pub(super) async fn start(
     stats::record(data, guild_id, log.channel(channel)).await;
     let (c, d) = (ctx.clone(), data.clone());
     spawn_round(data, guild_id, channel, rule, async move {
-        round(&c, &d, guild_id, channel, crowd, rule).await
+        round(&c, &d, guild_id, chat, crowd, rule).await
     });
 }
 
@@ -46,7 +47,7 @@ async fn round(
     ctx: &serenity::Context,
     data: &Data,
     guild_id: GuildId,
-    channel: ChannelId,
+    chat: ChannelId,
     crowd: Vec<UserId>,
     rule: &Rule,
 ) -> Result<()> {
@@ -54,7 +55,7 @@ async fn round(
         return Ok(());
     };
     let called = Utc::now();
-    announce(ctx, guild_id, channel, within).await?;
+    announce(ctx, guild_id, chat, within).await?;
     tokio::time::sleep(within + TRANSCRIBE_GRACE).await;
     let end = Utc::now();
 
@@ -70,7 +71,7 @@ async fn round(
 async fn announce(
     ctx: &serenity::Context,
     guild_id: GuildId,
-    channel: ChannelId,
+    chat: ChannelId,
     within: Duration,
 ) -> Result<()> {
     let call = songbird::get(ctx)
@@ -82,7 +83,7 @@ async fn announce(
         "🥂 **A toast to Santa!** Everyone in VC has {secs} to raise a toast out loud \
          (e.g. \"Cheers, Santa!\"). Last to toast — and anyone who misses — goes on the naughty list."
     ));
-    channel.send_message(ctx, post).await?;
+    chat.send_message(ctx, post).await?;
     play(&call, ANNOUNCEMENT.into()).await?;
     Ok(())
 }

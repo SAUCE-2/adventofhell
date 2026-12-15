@@ -79,8 +79,10 @@ pub struct Potato {
     holder: UserId,
     /// What someone else has to say to take it.
     phrase: &'static str,
-    /// The monitored VC, whose chat hears about passes.
+    /// The monitored VC, logged on passes.
     channel: ChannelId,
+    /// Where passes and closed-DM fallbacks are posted (the grotto, or the VC's chat if unset).
+    chat: ChannelId,
     rule: &'static Rule,
 }
 
@@ -110,10 +112,18 @@ async fn maybe_start(
     let log = Log::new(kind::HOT_POTATO, json!({ "rule": rule.id, "crowd": crowd }));
     started_today(data, guild_id, rule, log.user(holder).channel(channel)).await?;
     data.rules.playing.remove(&guild_id); // it runs for minutes, alongside everything else
+    let chat = data
+        .db
+        .guild(guild_id.get())
+        .await?
+        .grotto_channel_id
+        .map(|c| ChannelId::new(c as u64))
+        .unwrap_or(channel);
     let potato = Potato {
         holder,
         phrase: pick_phrase(None, random()),
         channel,
+        chat,
         rule,
     };
     // shortcut: kept in memory only, so a restart mid-round drops it and nobody loses today.
@@ -157,7 +167,7 @@ async fn round(
         return Ok(());
     };
     let start = "🥔 Someone in here has just been handed the **hot potato**. Watch what you say.";
-    potato.channel.say(ctx, start).await?;
+    potato.chat.say(ctx, start).await?;
     hand_over(ctx, potato).await;
     tokio::time::sleep(lasts).await;
     let Some((_, potato)) = data.rules.potatoes.remove(&guild_id) else {
@@ -170,13 +180,12 @@ async fn round(
     broken(ctx, data, guild_id, potato.holder, potato.rule, why).await
 }
 
-/// DM the holder their phrase, or say in the VC's chat that they're stuck with it if they can't
-/// be DMed.
+/// DM the holder their phrase, or say in `chat` that they're stuck with it if they can't be DMed.
 async fn hand_over(ctx: &serenity::Context, potato: Potato) {
     let Potato {
         holder,
         phrase,
-        channel,
+        chat,
         ..
     } = potato;
     let dm = format!(
@@ -192,7 +201,7 @@ async fn hand_over(ctx: &serenity::Context, potato: Potato) {
             "🥔 <@{holder}> has the hot potato, but their DMs are closed, so they're stuck with it."
         ))
         .allowed_mentions(serenity::CreateAllowedMentions::new().users([holder]));
-    if let Err(e) = channel.send_message(ctx, stuck).await {
+    if let Err(e) = chat.send_message(ctx, stuck).await {
         tracing::warn!(%holder, "couldn't tell them about the hot potato: {e}");
     }
 }
@@ -226,7 +235,7 @@ pub async fn on_heard(
         json!({ "rule": was.rule.id, "from": was.holder, "said": text }),
     );
     stats::record(data, guild_id, log.user(user).channel(was.channel)).await;
-    was.channel
+    was.chat
         .say(ctx, "🥔 The hot potato's been passed!")
         .await?;
     hand_over(ctx, now).await;
@@ -324,6 +333,7 @@ mod tests {
             holder: UserId::new(1),
             phrase: "pass the salt",
             channel: ChannelId::new(9),
+            chat: ChannelId::new(10),
             rule: super::super::find("hot-potato").unwrap(),
         };
         let took = passed(potato, UserId::new(2), "Could you pass the salt?", 0).unwrap();

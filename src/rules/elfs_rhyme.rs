@@ -1,6 +1,6 @@
 //! [`Check::ElfsRhyme`]: when chosen for a periodic VC interruption, the bot picks one participant
-//! in the monitored VC and gives them a Christmas word in the VC's chat. They have `within` to
-//! drop a 2-line Christmas rhyme using that word out loud, judged by Jev.
+//! in the monitored VC and gives them a Christmas word in the grotto (or the VC's chat if unset).
+//! They have `within` to drop a 2-line Christmas rhyme using that word out loud, judged by Jev.
 
 use std::time::Duration;
 
@@ -27,12 +27,14 @@ pub const WORDS: &[&str] = &[
     "wine", "mint", "sock", "coat", "cold", "fire", "song", "king",
 ];
 
-/// Start an Elf's Rhyme round for one participant from `crowd` in `channel`.
+/// Start an Elf's Rhyme round for one participant from `crowd` in `channel`, pinging them in
+/// `chat`.
 pub(super) async fn start(
     ctx: &serenity::Context,
     data: &Data,
     guild_id: GuildId,
     channel: ChannelId,
+    chat: ChannelId,
     crowd: &[UserId],
     rule: &'static Rule,
 ) {
@@ -44,7 +46,7 @@ pub(super) async fn start(
     stats::record(data, guild_id, log).await;
     let (c, d) = (ctx.clone(), data.clone());
     spawn_round(data, guild_id, channel, rule, async move {
-        round(&c, &d, guild_id, channel, picked, word, rule).await
+        round(&c, &d, guild_id, chat, picked, word, rule).await
     });
 }
 
@@ -56,7 +58,7 @@ async fn round(
     ctx: &serenity::Context,
     data: &Data,
     guild_id: GuildId,
-    channel: ChannelId,
+    chat: ChannelId,
     user: UserId,
     word: &'static str,
     rule: &Rule,
@@ -75,7 +77,7 @@ async fn round(
              using the word **\"{word}\"**, out loud."
         ))
         .allowed_mentions(serenity::CreateAllowedMentions::new().users([user]));
-    channel.send_message(ctx, post).await?;
+    chat.send_message(ctx, post).await?;
     let prompted = Utc::now();
     play(&call, ANNOUNCEMENT.into()).await?;
     tokio::time::sleep(within + TRANSCRIBE_GRACE).await;

@@ -1,7 +1,7 @@
 //! [`Check::Mistletoe`]: when chosen for a periodic VC interruption with at least two participants
 //! in the monitored VC, the bot hangs mistletoe over two of them, picked at random: it pings them
-//! in the VC's chat and says so out loud. Each then has the rule's `within` to say something nice
-//! to the other, judged by Jev.
+//! in the grotto (or the VC's chat if unset) and says so out loud. Each then has the rule's
+//! `within` to say something nice to the other, judged by Jev.
 
 use anyhow::{Context as _, Result};
 use chrono::Utc;
@@ -19,16 +19,17 @@ use crate::stats::kind;
 /// other." Generated once with edge-tts (en-GB-RyanNeural, as `scripts/quiz-voices.sh` does).
 const ANNOUNCEMENT: &[u8] = include_bytes!("../../assets/mistletoe.mp3");
 
-/// Start a mistletoe round for two participants from `crowd` in `channel`.
+/// Start a mistletoe round for two participants from `crowd` in `channel`, pinging them in `chat`.
 pub(super) async fn start(
     ctx: &serenity::Context,
     data: &Data,
     guild_id: GuildId,
     channel: ChannelId,
+    chat: ChannelId,
     crowd: &[UserId],
     rule: &'static Rule,
 ) {
-    let hang = move |c, d, ch, pair| async move { hang(&c, &d, guild_id, ch, pair, rule).await };
+    let hang = move |c, d, _, pair| async move { hang(&c, &d, guild_id, chat, pair, rule).await };
     start_pair_round(
         ctx,
         data,
@@ -42,13 +43,13 @@ pub(super) async fn start(
     .await;
 }
 
-/// Tell the `pair` in `channel`'s chat and out loud, wait, and judge each on what they said to
-/// the other, even if they've left since.
+/// Tell the `pair` in `chat` and out loud, wait, and judge each on what they said to the other,
+/// even if they've left since.
 async fn hang(
     ctx: &serenity::Context,
     data: &Data,
     guild_id: GuildId,
-    channel: ChannelId,
+    chat: ChannelId,
     [a, b]: [UserId; 2],
     rule: &Rule,
 ) -> Result<()> {
@@ -66,7 +67,7 @@ async fn hang(
              something nice to the other, out loud."
         ))
         .allowed_mentions(serenity::CreateAllowedMentions::new().users([a, b]));
-    channel.send_message(ctx, post).await?;
+    chat.send_message(ctx, post).await?;
     play(&call, ANNOUNCEMENT.into()).await?;
     let hung = Utc::now();
     tokio::time::sleep(within + TRANSCRIBE_GRACE).await;

@@ -27,3 +27,4 @@ say "Ding ding! It's Boxing Day! Check the chat, then say the meanest thing you 
 say "Raise your glasses! A toast to Santa! Last one to cheer goes on the naughty list." assets/toast.mp3
 say "Ho ho ho! Elf's rhyme! Check the chat for your word, then give me a two-line Christmas rhyme." assets/elfs-rhyme.mp3
 say "Ho ho ho! Finish the carol! Check the chat for the first line, then sing the next line out loud." assets/finish-the-carol.mp3
+say "Ho ho ho! Santa's sleigh check! Check the chat for your category, then name three things out loud." assets/sleigh-check.mp3

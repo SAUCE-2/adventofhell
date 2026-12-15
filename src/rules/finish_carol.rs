@@ -1,6 +1,6 @@
 //! [`Check::FinishCarol`]: when chosen for a periodic VC interruption, the bot drops the first
-//! line of a classic Christmas song in the VC's chat. Every participant there has `within` to sing
-//! or say the next line out loud, judged by Jev.
+//! line of a classic Christmas song in the grotto (or the VC's chat if unset). Every participant
+//! there has `within` to sing or say the next line out loud, judged by Jev.
 
 use std::time::Duration;
 
@@ -132,12 +132,13 @@ pub const CAROLS: &[Carol] = &[
     },
 ];
 
-/// Start a Finish the Carol round for `crowd` in `channel`.
+/// Start a Finish the Carol round for `crowd` in `channel`, posting in `chat`.
 pub(super) async fn start(
     ctx: &serenity::Context,
     data: &Data,
     guild_id: GuildId,
     channel: ChannelId,
+    chat: ChannelId,
     crowd: Vec<UserId>,
     rule: &'static Rule,
 ) {
@@ -149,7 +150,7 @@ pub(super) async fn start(
     stats::record(data, guild_id, log.channel(channel)).await;
     let (c, d) = (ctx.clone(), data.clone());
     spawn_round(data, guild_id, channel, rule, async move {
-        round(&c, &d, guild_id, channel, crowd, carol, rule).await
+        round(&c, &d, guild_id, chat, crowd, carol, rule).await
     });
 }
 
@@ -170,7 +171,7 @@ async fn round(
     ctx: &serenity::Context,
     data: &Data,
     guild_id: GuildId,
-    channel: ChannelId,
+    chat: ChannelId,
     crowd: Vec<UserId>,
     carol: Carol,
     rule: &Rule,
@@ -183,7 +184,7 @@ async fn round(
         .and_then(|m| m.get(guild_id))
         .context("not in voice")?;
     let post = serenity::CreateMessage::new().content(prompt_post(carol, within));
-    channel.send_message(ctx, post).await?;
+    chat.send_message(ctx, post).await?;
     let prompted = Utc::now();
     play(&call, ANNOUNCEMENT.into()).await?;
     tokio::time::sleep(within + TRANSCRIBE_GRACE).await;
