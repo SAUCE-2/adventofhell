@@ -4,12 +4,15 @@
 
 pub mod bells;
 pub mod boxing_day;
+pub mod elfs_rhyme;
+pub mod grotto;
 pub mod hot_potato;
 pub mod karaoke;
 pub mod list;
 pub mod mistletoe;
 pub mod quiz;
 pub mod santa_says;
+pub mod toast;
 
 use std::future::Future;
 use std::ops::Range;
@@ -104,13 +107,36 @@ pub enum Check {
     /// each has `within` to say the meanest thing they can about the other. Whoever was less mean
     /// loses, and so does anyone who wasn't mean at all. See [`boxing_day`].
     BoxingDay { within: Duration },
+    /// Every so often the bot calls a toast to Santa in the monitored VC; every participant there
+    /// has `within` to raise a toast out loud. Anyone who misses, and the last to toast when at
+    /// least two do, gets punished. See [`toast`].
+    Toast { within: Duration },
+    /// Every so often the bot picks one participant in the monitored VC and gives them a word;
+    /// they have `within` to drop a 2-line Christmas rhyme using it out loud. See [`elfs_rhyme`].
+    ElfsRhyme { within: Duration },
+    /// Once a day the bot asks for a photo of something specific in `#grotto` within `within`,
+    /// judged by Jev on the image. See [`grotto`].
+    PhotoCheckIn { within: Duration },
+    /// Once a week every participant must post a short Christmas wish, poem or haiku to Santa in
+    /// `#grotto` before Sunday night, judged by Jev. See [`grotto`].
+    DearSanta,
+    /// Once a day the bot posts a festive tree in `#grotto`; every participant must react to it
+    /// with 🎄 within `within`. See [`grotto`].
+    GrinchTax { within: Duration },
 }
 
 impl Check {
     /// Whether breaking it is punished once they're next in VC rather than straight away: it's
-    /// broken on the way out, when a timeout, mute or deafen would run out while they're gone.
+    /// broken on the way out or at an offline grotto deadline, when a timeout, mute or deafen
+    /// would run out while they're gone.
     pub fn punished_on_return(&self) -> bool {
-        matches!(self, Check::SayOnLeave { .. })
+        matches!(
+            self,
+            Check::SayOnLeave { .. }
+                | Check::PhotoCheckIn { .. }
+                | Check::DearSanta
+                | Check::GrinchTax { .. }
+        )
     }
 }
 
@@ -269,12 +295,17 @@ fn eligible_periodic(
         .filter(|r| match r.check {
             Check::SilenceOnBells { .. } => crowd_len >= 1,
             Check::Quiz { .. } => can_judge && has_grotto && crowd_len >= 1,
-            Check::SantaSays { .. } => can_judge && crowd_len >= 1,
+            Check::SantaSays { .. } | Check::Toast { .. } | Check::ElfsRhyme { .. } => {
+                can_judge && crowd_len >= 1
+            }
             Check::Mistletoe { .. } | Check::BoxingDay { .. } => can_judge && crowd_len >= 2,
             Check::SayOnJoin { .. }
             | Check::Karaoke { .. }
             | Check::SayOnLeave { .. }
-            | Check::HotPotato { .. } => false,
+            | Check::HotPotato { .. }
+            | Check::PhotoCheckIn { .. }
+            | Check::DearSanta
+            | Check::GrinchTax { .. } => false,
         })
         .collect()
 }
@@ -341,10 +372,19 @@ async fn start_periodic(
         Check::BoxingDay { .. } => {
             boxing_day::start(ctx, data, guild_id, channel, &crowd, rule).await;
         }
+        Check::Toast { .. } => {
+            toast::start(ctx, data, guild_id, channel, crowd, rule).await;
+        }
+        Check::ElfsRhyme { .. } => {
+            elfs_rhyme::start(ctx, data, guild_id, channel, &crowd, rule).await;
+        }
         Check::SayOnJoin { .. }
         | Check::Karaoke { .. }
         | Check::SayOnLeave { .. }
-        | Check::HotPotato { .. } => {
+        | Check::HotPotato { .. }
+        | Check::PhotoCheckIn { .. }
+        | Check::DearSanta
+        | Check::GrinchTax { .. } => {
             data.rules.finish_round(guild_id, Instant::now());
         }
     }
@@ -1111,6 +1151,19 @@ mod tests {
             ],
             "2+ people unlocks pair rules, never once-a-day or join/leave rules"
         );
+        assert_eq!(
+            ids(14, true, true, 2),
+            [
+                "silent-night",
+                "santas-quiz",
+                "santa-says",
+                "mistletoe",
+                "boxing-day",
+                "toast-to-santa",
+                "elfs-rhyme",
+            ],
+            "day 14 includes toast and elf's rhyme, never grotto rules"
+        );
         assert!(ids(2, true, true, 5).is_empty(), "none in force on day 2");
     }
 
@@ -1231,13 +1284,21 @@ mod tests {
     }
 
     #[test]
-    fn only_leaving_rules_wait_for_a_return() {
+    fn leaving_and_grotto_rules_wait_for_a_return() {
         let waits: Vec<_> = list::RULES
             .iter()
             .filter(|r| r.check.punished_on_return())
             .map(|r| r.id)
             .collect();
-        assert_eq!(waits, ["merry-christmas-goodbye"]);
+        assert_eq!(
+            waits,
+            [
+                "merry-christmas-goodbye",
+                "festive-check-in",
+                "dear-santa",
+                "grinchs-tax",
+            ]
+        );
     }
 
     #[test]
