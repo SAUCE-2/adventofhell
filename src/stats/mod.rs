@@ -71,6 +71,8 @@ pub mod kind {
     pub const TOAST: &str = "toast";
     /// Someone was picked for Elf's Rhyme: `{rule, word}` (about the picked participant).
     pub const ELFS_RHYME: &str = "elfs_rhyme";
+    /// Finish the carol was called in VC: `{rule, crowd, song, prompt}`.
+    pub const FINISH_CAROL: &str = "finish_carol";
     /// A `#grotto` challenge round started: `{rule, period, prompt, message_id, ends_at}`.
     pub const GROTTO_ROUND: &str = "grotto_round";
     /// The hot potato was handed out, to the participant it's about: `{rule, crowd}` (`crowd`:
