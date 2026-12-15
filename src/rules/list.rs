@@ -103,7 +103,7 @@ pub const RULES: &[Rule] = &[
         id: "mistletoe",
         name: "Under the mistletoe",
         description: "Every so often I'll hang **mistletoe** over two of you in the VC and ping \
-                  you both in the VC's chat. You each have **30 seconds** to say something \
+                  you both in the grotto. You each have **30 seconds** to say something \
                   **genuinely nice** to the other, out loud. Sarcasm doesn't count.",
         from: day(6),
         until: None,
@@ -157,7 +157,7 @@ pub const RULES: &[Rule] = &[
         id: "boxing-day",
         name: "Boxing day",
         description: "Every so often I'll put two of you in the **ring** and ping you both in the \
-                  VC's chat. You each have **30 seconds** to say the **meanest thing you can** \
+                  grotto. You each have **30 seconds** to say the **meanest thing you can** \
                   about the other, out loud. Whoever's less mean loses, and so does anyone who \
                   isn't mean at all. Roast them, don't be a bigot: slurs don't count.",
         from: day(9),
@@ -191,7 +191,7 @@ pub const RULES: &[Rule] = &[
         id: "elfs-rhyme",
         name: "Elf's rhyme",
         description: "Every so often I'll pick one of you in the VC and drop a Christmas **word** \
-                  in the VC's chat. You have **20 seconds** to come up with a **2-line Christmas \
+                  in the grotto. You have **20 seconds** to come up with a **2-line Christmas \
                   rhyme** using that word, out loud.",
         from: day(11),
         until: None,
@@ -250,7 +250,7 @@ pub const RULES: &[Rule] = &[
         id: "finish-the-carol",
         name: "Finish the carol",
         description: "Every so often I'll drop the first line of a classic Christmas song in the \
-                  VC's chat. Everyone in the VC has **15 seconds** to sing or say the next line \
+                  grotto. Everyone in the VC has **15 seconds** to sing or say the next line \
                   out loud.",
         from: day(15),
         until: None,
@@ -259,6 +259,22 @@ pub const RULES: &[Rule] = &[
             secs: 30,
         },
         check: Check::FinishCarol {
+            within: Duration::from_secs(15),
+        },
+    },
+    Rule {
+        id: "santas-sleigh-check",
+        name: "Santa's sleigh check",
+        description: "Every so often I'll pick one of you in the VC and drop a Christmas \
+                  **category** in the grotto. You have **15 seconds** to name **3 things** that \
+                  fit it, out loud.",
+        from: day(16),
+        until: None,
+        punishment: Punishment {
+            kind: Kind::Mute,
+            secs: 30,
+        },
+        check: Check::NameThree {
             within: Duration::from_secs(15),
         },
     },

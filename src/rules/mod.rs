@@ -13,6 +13,7 @@ pub mod list;
 pub mod mistletoe;
 pub mod quiz;
 pub mod santa_says;
+pub mod sleigh_check;
 pub mod toast;
 
 use std::future::Future;
@@ -124,10 +125,14 @@ pub enum Check {
     /// Once a day the bot posts a festive tree in `#grotto`; every participant must react to it
     /// with 🎄 within `within`. See [`grotto`].
     GrinchTax { within: Duration },
-    /// Every so often the bot drops the first line of a classic Christmas song in the VC's chat;
-    /// every participant there has `within` to sing or say the next line out loud. See
-    /// [`finish_carol`].
+    /// Every so often the bot drops the first line of a classic Christmas song in the grotto (or
+    /// the VC's chat if unset); every participant in the VC has `within` to sing or say the next
+    /// line out loud. See [`finish_carol`].
     FinishCarol { within: Duration },
+    /// Every so often the bot picks one participant in the monitored VC and drops a Christmas
+    /// category in the grotto (or the VC's chat if unset); they have `within` to name 3 distinct
+    /// things that fit it out loud. See [`sleigh_check`].
+    NameThree { within: Duration },
 }
 
 impl Check {
@@ -303,7 +308,8 @@ fn eligible_periodic(
             Check::SantaSays { .. }
             | Check::Toast { .. }
             | Check::ElfsRhyme { .. }
-            | Check::FinishCarol { .. } => can_judge && crowd_len >= 1,
+            | Check::FinishCarol { .. }
+            | Check::NameThree { .. } => can_judge && crowd_len >= 1,
             Check::Mistletoe { .. } | Check::BoxingDay { .. } => can_judge && crowd_len >= 2,
             Check::SayOnJoin { .. }
             | Check::Karaoke { .. }
@@ -358,6 +364,7 @@ async fn start_periodic(
     crowd: Vec<UserId>,
     rule: &'static Rule,
 ) {
+    let chat = grotto.unwrap_or(channel);
     match rule.check {
         Check::SilenceOnBells { .. } => {
             bells::start(ctx, data, guild_id, channel, crowd, rule).await;
@@ -373,19 +380,22 @@ async fn start_periodic(
             santa_says::start(ctx, data, guild_id, channel, crowd, rule).await;
         }
         Check::Mistletoe { .. } => {
-            mistletoe::start(ctx, data, guild_id, channel, &crowd, rule).await;
+            mistletoe::start(ctx, data, guild_id, channel, chat, &crowd, rule).await;
         }
         Check::BoxingDay { .. } => {
-            boxing_day::start(ctx, data, guild_id, channel, &crowd, rule).await;
+            boxing_day::start(ctx, data, guild_id, channel, chat, &crowd, rule).await;
         }
         Check::Toast { .. } => {
-            toast::start(ctx, data, guild_id, channel, crowd, rule).await;
+            toast::start(ctx, data, guild_id, channel, chat, crowd, rule).await;
         }
         Check::ElfsRhyme { .. } => {
-            elfs_rhyme::start(ctx, data, guild_id, channel, &crowd, rule).await;
+            elfs_rhyme::start(ctx, data, guild_id, channel, chat, &crowd, rule).await;
         }
         Check::FinishCarol { .. } => {
-            finish_carol::start(ctx, data, guild_id, channel, crowd, rule).await;
+            finish_carol::start(ctx, data, guild_id, channel, chat, crowd, rule).await;
+        }
+        Check::NameThree { .. } => {
+            sleigh_check::start(ctx, data, guild_id, channel, chat, &crowd, rule).await;
         }
         Check::SayOnJoin { .. }
         | Check::Karaoke { .. }
@@ -1183,6 +1193,18 @@ mod tests {
                 "finish-the-carol",
             ],
             "day 15 adds finish-the-carol for 1+ participant without needing grotto"
+        );
+        assert_eq!(
+            ids(16, true, false, 1),
+            [
+                "silent-night",
+                "santa-says",
+                "toast-to-santa",
+                "elfs-rhyme",
+                "finish-the-carol",
+                "santas-sleigh-check",
+            ],
+            "day 16 adds santas-sleigh-check for 1+ participant"
         );
         assert!(ids(2, true, true, 5).is_empty(), "none in force on day 2");
     }

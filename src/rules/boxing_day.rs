@@ -1,8 +1,8 @@
 //! [`Check::BoxingDay`]: when chosen for a periodic VC interruption with at least two participants
 //! in the monitored VC, the bot puts two of them, picked at random, in the ring: it pings them in
-//! the VC's chat and rings the bell out loud. Each then has the rule's `within` to say the meanest
-//! thing they can about the other, scored by Jev. Whoever was less mean loses, and so does anyone
-//! who wasn't mean at all.
+//! the grotto (or the VC's chat if unset) and rings the bell out loud. Each then has the rule's
+//! `within` to say the meanest thing they can about the other, scored by Jev. Whoever was less
+//! mean loses, and so does anyone who wasn't mean at all.
 
 use std::ops::Range;
 use std::time::Duration;
@@ -26,16 +26,17 @@ use crate::stats::kind;
 /// opponent." Spoken by `scripts/voices.sh`.
 const ANNOUNCEMENT: &[u8] = include_bytes!("../../assets/boxing-day.mp3");
 
-/// Start a Boxing Day bout for two participants from `crowd` in `channel`.
+/// Start a Boxing Day bout for two participants from `crowd` in `channel`, pinging them in `chat`.
 pub(super) async fn start(
     ctx: &serenity::Context,
     data: &Data,
     guild_id: GuildId,
     channel: ChannelId,
+    chat: ChannelId,
     crowd: &[UserId],
     rule: &'static Rule,
 ) {
-    let bout = move |c, d, ch, pair| async move { bout(&c, &d, guild_id, ch, pair, rule).await };
+    let bout = move |c, d, _, pair| async move { bout(&c, &d, guild_id, chat, pair, rule).await };
     start_pair_round(
         ctx,
         data,
@@ -55,7 +56,7 @@ async fn bout(
     ctx: &serenity::Context,
     data: &Data,
     guild_id: GuildId,
-    channel: ChannelId,
+    chat: ChannelId,
     pair: [UserId; 2],
     rule: &Rule,
 ) -> Result<()> {
@@ -63,7 +64,7 @@ async fn bout(
         return Ok(());
     };
     let pinged = Utc::now(); // so a jab thrown while the bell's still ringing counts
-    ring(ctx, guild_id, channel, pair, within).await?;
+    ring(ctx, guild_id, chat, pair, within).await?;
     tokio::time::sleep(within + TRANSCRIBE_GRACE).await;
     let heard = pinged..Utc::now();
     let Some(scored) = score(ctx, data, guild_id, pair, rule, heard, within).await? else {
@@ -73,11 +74,11 @@ async fn bout(
     Ok(())
 }
 
-/// Tell the `pair` in `channel`'s chat and out loud that they're on.
+/// Tell the `pair` in `chat` and out loud that they're on.
 async fn ring(
     ctx: &serenity::Context,
     guild_id: GuildId,
-    channel: ChannelId,
+    chat: ChannelId,
     pair @ [a, b]: [UserId; 2],
     within: Duration,
 ) -> Result<()> {
@@ -92,7 +93,7 @@ async fn ring(
              thing you can about the other, out loud. Less mean loses."
         ))
         .allowed_mentions(serenity::CreateAllowedMentions::new().users(pair));
-    channel.send_message(ctx, post).await?;
+    chat.send_message(ctx, post).await?;
     play(&call, ANNOUNCEMENT.into()).await?;
     Ok(())
 }

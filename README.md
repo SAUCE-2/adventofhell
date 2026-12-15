@@ -24,16 +24,17 @@ picked at random, so adding more rules adds variety without spamming.
 | 3 | 3 Dec | Every so often the bot rings sleigh bells in the VC; after they stop, 5 seconds to finish talking, then everyone there stays silent for 10 seconds | Timed out for 10s |
 | 4 | 4 Dec | Every so often Santa asks a Christmas trivia question in the VC; the first to answer it right out loud within 20 seconds has 5 minutes to ping someone in the grotto, who gets the punishment (needs the grotto channel set) | Server-muted for 30s (whoever is picked) |
 | 5 | 5 Dec | Every so often Santa gives an order in the VC; if it starts with "Santa says" (half do; the rest are traps, most of which sound close, and a real one may be followed by another without it), everyone there does it out loud within 10 seconds, and if not, nobody may | Server-muted for 30s |
-| 6 | 6 Dec | Every so often the bot hangs mistletoe over two people in the VC and pings them in its chat; each has 30 seconds to say something genuinely nice to the other, out loud | Timed out for 1m |
+| 6 | 6 Dec | Every so often the bot hangs mistletoe over two people in the VC and pings them in the grotto; each has 30 seconds to say something genuinely nice to the other, out loud | Timed out for 1m |
 | 7 | 7 Dec | Every time you leave the VC, say "Merry Christmas" in the 30 seconds before you go | Timed out for 5m |
 | 8 | 8 Dec | Once a day, with 3+ participants in the VC, the bot secretly DMs one the hot potato and a phrase; getting someone else to say it passes it on, and whoever holds it after 5–10 minutes gets the Shamed role for a week, making their punishments half as long again | Timed out for 1m |
-| 9 | 9 Dec | Every so often the bot puts two people in the VC in a boxing bout and pings them in its chat; each has 30 seconds to say the meanest thing they can about the other, out loud, and whoever is less mean loses, as does anyone who isn't mean at all (slurs don't count) | Disconnected from VC |
+| 9 | 9 Dec | Every so often the bot puts two people in the VC in a boxing bout and pings them in the grotto; each has 30 seconds to say the meanest thing they can about the other, out loud, and whoever is less mean loses, as does anyone who isn't mean at all (slurs don't count) | Disconnected from VC |
 | 10 | 10 Dec | Every so often the bot calls a toast to Santa in the VC; everyone there has 15 seconds to raise a toast out loud, and anyone who misses — plus whoever's last to toast when at least two do — is punished | Server-muted for 30s |
-| 11 | 11 Dec | Every so often the bot picks one person in the VC and drops a Christmas word in its chat; they have 20 seconds to drop a 2-line Christmas rhyme using it, out loud | Server-muted for 1m |
+| 11 | 11 Dec | Every so often the bot picks one person in the VC and drops a Christmas word in the grotto; they have 20 seconds to drop a 2-line Christmas rhyme using it, out loud | Server-muted for 1m |
 | 12 | 12 Dec | Once a day the bot calls for a photo of something specific in the grotto; everyone has 6 hours to post one there (needs the grotto channel set) | Timed out for 5m |
 | 13 | 13 Dec | Once a week, before Sunday night, everyone must post a short Christmas wish, poem or haiku to Santa in the grotto (needs the grotto channel set) | Timed out for 10m |
 | 14 | 14 Dec | Once a day the bot drops a 🎄 in the grotto; everyone has 6 hours to react to it with 🎄 (needs the grotto channel set) | Timed out for 2m |
-| 15 | 15 Dec | Every so often the bot drops the first line of a classic Christmas song in the VC's chat; everyone there has 15 seconds to sing or say the next line out loud | Server-muted for 30s |
+| 15 | 15 Dec | Every so often the bot drops the first line of a classic Christmas song in the grotto; everyone in the VC has 15 seconds to sing or say the next line out loud | Server-muted for 30s |
+| 16 | 16 Dec | Every so often the bot picks one person in the VC and drops a Christmas category in the grotto; they have 15 seconds to name 3 things that fit it, out loud | Server-muted for 30s |
 
 ## Punishments
 
