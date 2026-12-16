@@ -250,9 +250,9 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "finish-the-carol",
         name: "Finish the carol",
-        description: "Every so often I'll drop the first line of a classic Christmas song in the \
-                  grotto. Everyone in the VC has **15 seconds** to sing or say the next line \
-                  out loud.",
+        description: "Every so often I'll speak the first line of a classic Christmas song in the \
+                  VC (and drop it in the grotto). Everyone in the VC has **15 seconds** to sing \
+                  or say the next line out loud.",
         from: day(15),
         until: None,
         punishment: Punishment {

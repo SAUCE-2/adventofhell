@@ -33,7 +33,7 @@ picked at random, so adding more rules adds variety without spamming.
 | 12 | 12 Dec | Every time you unmute yourself in the VC, say "Ho ho ho" within 15 seconds | Server-muted for 30s |
 | 13 | 13 Dec | Once a week, before Sunday night, everyone must post a short Christmas wish, poem or haiku to Santa in the grotto (needs the grotto channel set) | Timed out for 10m |
 | 14 | 14 Dec | Once a day the bot drops a 🎄 in the grotto; everyone has 6 hours to react to it with 🎄 (needs the grotto channel set) | Timed out for 2m |
-| 15 | 15 Dec | Every so often the bot drops the first line of a classic Christmas song in the grotto; everyone in the VC has 15 seconds to sing or say the next line out loud | Server-muted for 30s |
+| 15 | 15 Dec | Every so often the bot speaks the first line of a classic Christmas song in the VC (and drops it in the grotto); everyone in the VC has 15 seconds to sing or say the next line out loud | Server-muted for 30s |
 | 16 | 16 Dec | Every so often the bot picks one person in the VC and drops a Christmas category in the grotto; they have 15 seconds to name 3 things that fit it, out loud | Server-muted for 30s |
 
 ## Punishments
