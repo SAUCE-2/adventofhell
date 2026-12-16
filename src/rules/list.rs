@@ -278,4 +278,21 @@ pub const RULES: &[Rule] = &[
             within: Duration::from_secs(15),
         },
     },
+    Rule {
+        id: "dead-air",
+        name: "Dead air",
+        description: "Every so often I'll call **dead air** in the VC. For the next **30 \
+                  seconds**, the VC can't go silent for more than **3 seconds** — if it does, \
+                  everyone there goes on the naughty list.",
+        from: day(17),
+        until: None,
+        punishment: Punishment {
+            kind: Kind::Timeout,
+            secs: 30,
+        },
+        check: Check::DeadAir {
+            duration: Duration::from_secs(30),
+            max_silence: Duration::from_secs(3),
+        },
+    },
 ];

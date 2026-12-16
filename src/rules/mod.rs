@@ -4,6 +4,7 @@
 
 pub mod bells;
 pub mod boxing_day;
+pub mod dead_air;
 pub mod elfs_rhyme;
 pub mod finish_carol;
 pub mod grotto;
@@ -133,6 +134,13 @@ pub enum Check {
     /// category in the grotto (or the VC's chat if unset); they have `within` to name 3 distinct
     /// things that fit it out loud. See [`sleigh_check`].
     NameThree { within: Duration },
+    /// Every so often the bot calls dead air in the monitored VC; for `duration`, the VC cannot
+    /// go silent for `max_silence` or longer, or everyone in the crowd is punished. See
+    /// [`dead_air`].
+    DeadAir {
+        duration: Duration,
+        max_silence: Duration,
+    },
 }
 
 impl Check {
@@ -303,7 +311,7 @@ fn eligible_periodic(
 ) -> Vec<&'static Rule> {
     in_force(today)
         .filter(|r| match r.check {
-            Check::SilenceOnBells { .. } => crowd_len >= 1,
+            Check::SilenceOnBells { .. } | Check::DeadAir { .. } => crowd_len >= 1,
             Check::Quiz { .. } => can_judge && has_grotto && crowd_len >= 1,
             Check::SantaSays { .. }
             | Check::Toast { .. }
@@ -396,6 +404,9 @@ async fn start_periodic(
         }
         Check::NameThree { .. } => {
             sleigh_check::start(ctx, data, guild_id, channel, chat, &crowd, rule).await;
+        }
+        Check::DeadAir { .. } => {
+            dead_air::start(ctx, data, guild_id, channel, chat, crowd, rule).await;
         }
         Check::SayOnJoin { .. }
         | Check::Karaoke { .. }
@@ -1205,6 +1216,11 @@ mod tests {
                 "santas-sleigh-check",
             ],
             "day 16 adds santas-sleigh-check for 1+ participant"
+        );
+        assert_eq!(
+            ids(17, false, false, 1),
+            ["silent-night", "dead-air"],
+            "day 17 adds dead-air without needing Jev or grotto"
         );
         assert!(ids(2, true, true, 5).is_empty(), "none in force on day 2");
     }

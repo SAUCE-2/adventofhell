@@ -76,6 +76,8 @@ pub mod kind {
     /// Someone was picked for Santa's sleigh check: `{rule, category}` (about the picked
     /// participant).
     pub const SLEIGH_CHECK: &str = "sleigh_check";
+    /// Dead air was called in VC: `{rule, crowd}`.
+    pub const DEAD_AIR: &str = "dead_air";
     /// A `#grotto` challenge round started: `{rule, period, prompt, message_id, ends_at}`.
     pub const GROTTO_ROUND: &str = "grotto_round";
     /// The hot potato was handed out, to the participant it's about: `{rule, crowd}` (`crowd`:
