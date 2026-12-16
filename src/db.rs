@@ -498,6 +498,56 @@ impl Db {
         Ok(())
     }
 
+    /// Hand an announced rule's message slot from `old_id` to `new_id` so a replaced rule edits
+    /// the original `#rules` post in place instead of posting a new one. If `new_id` had already
+    /// posted a separate message, returns that duplicate message's ID so the caller can delete it.
+    pub async fn handoff_rule_message(
+        &self,
+        guild_id: u64,
+        old_id: &str,
+        new_id: &str,
+    ) -> Result<Option<u64>> {
+        let mut tx = self.0.begin().await?;
+        let old_row: Option<(Option<i64>,)> = sqlx::query_as(
+            "SELECT message_id FROM announced_rules WHERE guild_id = ? AND rule_id = ?",
+        )
+        .bind(guild_id as i64)
+        .bind(old_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((old_msg,)) = old_row else {
+            return Ok(None);
+        };
+        let dup_msg: Option<Option<i64>> = sqlx::query_scalar(
+            "SELECT message_id FROM announced_rules WHERE guild_id = ? AND rule_id = ?",
+        )
+        .bind(guild_id as i64)
+        .bind(new_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        sqlx::query("DELETE FROM announced_rules WHERE guild_id = ? AND rule_id = ?")
+            .bind(guild_id as i64)
+            .bind(old_id)
+            .execute(&mut *tx)
+            .await?;
+        let kept_msg = old_msg.or_else(|| dup_msg.flatten());
+        sqlx::query(
+            "INSERT INTO announced_rules (guild_id, rule_id, message_id) VALUES (?, ?, ?)
+             ON CONFLICT(guild_id, rule_id) DO UPDATE SET message_id = excluded.message_id",
+        )
+        .bind(guild_id as i64)
+        .bind(new_id)
+        .bind(kept_msg)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let dup = dup_msg
+            .flatten()
+            .filter(|&m| old_msg.is_some() && Some(m) != old_msg)
+            .map(|m| m as u64);
+        Ok(dup)
+    }
+
     // ---- grotto rounds ----
 
     /// Has a `#grotto` round for `(guild_id, rule_id, period)` already been started?
@@ -783,6 +833,49 @@ mod tests {
         assert!(
             !db.mark_announced(2, "r").await.unwrap(),
             "other guilds keep theirs"
+        );
+    }
+
+    #[tokio::test]
+    async fn handoff_rule_message_reuses_old_slot_and_reports_duplicate() {
+        let db = db().await;
+
+        // Fresh guild: nothing to hand off.
+        assert_eq!(
+            db.handoff_rule_message(1, "old", "new").await.unwrap(),
+            None
+        );
+
+        // Normal replacement before new rule was posted: moves old message_id to new_id.
+        assert!(db.mark_announced(1, "old").await.unwrap());
+        db.set_rule_message(1, "old", 100).await.unwrap();
+        assert_eq!(
+            db.handoff_rule_message(1, "old", "new").await.unwrap(),
+            None
+        );
+        assert_eq!(db.rule_message(1, "old").await.unwrap(), None);
+        assert_eq!(db.rule_message(1, "new").await.unwrap(), Some(100));
+        // Idempotent on repeat runs.
+        assert_eq!(
+            db.handoff_rule_message(1, "old", "new").await.unwrap(),
+            None
+        );
+        assert_eq!(db.rule_message(1, "new").await.unwrap(), Some(100));
+
+        // Replacement after new rule already posted a duplicate: keeps old slot and returns dup.
+        assert!(db.mark_announced(2, "old").await.unwrap());
+        db.set_rule_message(2, "old", 200).await.unwrap();
+        assert!(db.mark_announced(2, "new").await.unwrap());
+        db.set_rule_message(2, "new", 299).await.unwrap();
+        assert_eq!(
+            db.handoff_rule_message(2, "old", "new").await.unwrap(),
+            Some(299)
+        );
+        assert_eq!(db.rule_message(2, "old").await.unwrap(), None);
+        assert_eq!(db.rule_message(2, "new").await.unwrap(), Some(200));
+        assert_eq!(
+            db.handoff_rule_message(2, "old", "new").await.unwrap(),
+            None
         );
     }
 
