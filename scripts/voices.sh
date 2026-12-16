@@ -31,3 +31,4 @@ say "Ho ho ho! Elf's rhyme! Check the chat for your word, then give me a two-lin
 say "Ho ho ho! Finish the carol! Sing the next line out loud." assets/finish-the-carol/intro.mp3
 say_all c src/rules/finish_carol.rs assets/finish-the-carol
 say "Ho ho ho! Santa's sleigh check! Check the chat for your category, then name three things out loud." assets/sleigh-check.mp3
+say "Ho ho ho! Dead air! Keep talking for thirty seconds, no silence!" assets/dead-air.mp3

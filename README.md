@@ -35,6 +35,7 @@ picked at random, so adding more rules adds variety without spamming.
 | 14 | 14 Dec | Once a day the bot drops a 🎄 in the grotto; everyone has 6 hours to react to it with 🎄 (needs the grotto channel set) | Timed out for 2m |
 | 15 | 15 Dec | Every so often the bot speaks the first line of a classic Christmas song in the VC (and drops it in the grotto); everyone in the VC has 15 seconds to sing or say the next line out loud | Server-muted for 30s |
 | 16 | 16 Dec | Every so often the bot picks one person in the VC and drops a Christmas category in the grotto; they have 15 seconds to name 3 things that fit it, out loud | Server-muted for 30s |
+| 17 | 17 Dec | Every so often the bot calls dead air in the VC; for 30 seconds, the VC cannot go silent for more than 3 seconds or everyone there is punished | Timed out for 30s |
 
 ## Punishments
 
