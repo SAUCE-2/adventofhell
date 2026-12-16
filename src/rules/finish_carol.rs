@@ -1,6 +1,10 @@
-//! [`Check::FinishCarol`]: when chosen for a periodic VC interruption, the bot drops the first
-//! line of a classic Christmas song in the grotto (or the VC's chat if unset). Every participant
-//! there has `within` to sing or say the next line out loud, judged by Jev.
+//! [`Check::FinishCarol`]: when chosen for a periodic VC interruption, the bot speaks the first
+//! line of a classic Christmas song out loud (and drops it in the grotto, or the VC's chat if
+//! unset). Every participant there has `within` to sing or say the next line out loud, judged by
+//! Jev.
+//!
+//! The intro and opening lines are spoken with edge-tts by `scripts/voices.sh`: add one to
+//! [`CAROLS`] with the next number, then run it.
 
 use std::time::Duration;
 
@@ -16,120 +20,152 @@ use crate::app::Data;
 use crate::punish::fmt_secs;
 use crate::stats::{self, Log, kind};
 
-/// "Ho ho ho! Finish the carol! Check the chat for the first line, then sing the next line out
-/// loud." Spoken by `scripts/voices.sh`.
-const ANNOUNCEMENT: &[u8] = include_bytes!("../../assets/finish-the-carol.mp3");
+/// "Ho ho ho! Finish the carol! Sing the next line out loud." Spoken by `scripts/voices.sh`.
+const INTRO: &[u8] = include_bytes!("../../assets/finish-the-carol/intro.mp3");
 
-/// One classic Christmas song line and the line that follows it.
+/// One classic Christmas song line, the line that follows it, and Santa speaking the opening line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Carol {
     pub song: &'static str,
     pub prompt: &'static str,
     pub next: &'static str,
+    voice: &'static [u8],
+}
+
+/// A [`Carol`] whose opening line is spoken in `assets/finish-the-carol/<n>.mp3`.
+macro_rules! c {
+    ($n:literal, $prompt:literal, $next:literal, $song:literal) => {
+        Carol {
+            song: $song,
+            prompt: $prompt,
+            next: $next,
+            voice: include_bytes!(concat!("../../assets/finish-the-carol/", $n, ".mp3")),
+        }
+    };
 }
 
 /// Iconic Christmas song openings where the next line is widely known.
 pub const CAROLS: &[Carol] = &[
-    Carol {
-        song: "Jingle Bells",
-        prompt: "Dashing through the snow",
-        next: "In a one-horse open sleigh",
-    },
-    Carol {
-        song: "Jingle Bells",
-        prompt: "Jingle bells, jingle bells",
-        next: "Jingle all the way",
-    },
-    Carol {
-        song: "Rudolph the Red-Nosed Reindeer",
-        prompt: "Rudolph the Red-Nosed Reindeer",
-        next: "Had a very shiny nose",
-    },
-    Carol {
-        song: "Silent Night",
-        prompt: "Silent night, holy night",
-        next: "All is calm, all is bright",
-    },
-    Carol {
-        song: "We Wish You a Merry Christmas",
-        prompt: "We wish you a Merry Christmas",
-        next: "And a Happy New Year",
-    },
-    Carol {
-        song: "Deck the Halls",
-        prompt: "Deck the halls with boughs of holly",
-        next: "Fa la la la la, la la la la",
-    },
-    Carol {
-        song: "Frosty the Snowman",
-        prompt: "Frosty the Snowman",
-        next: "Was a jolly happy soul",
-    },
-    Carol {
-        song: "Santa Claus Is Comin' to Town",
-        prompt: "You better watch out, you better not cry",
-        next: "You better not pout, I'm telling you why",
-    },
-    Carol {
-        song: "All I Want for Christmas Is You",
-        prompt: "I don't want a lot for Christmas",
-        next: "There is just one thing I need",
-    },
-    Carol {
-        song: "White Christmas",
-        prompt: "I'm dreaming of a white Christmas",
-        next: "Just like the ones I used to know",
-    },
-    Carol {
-        song: "Jingle Bell Rock",
-        prompt: "Jingle bell, jingle bell, jingle bell rock",
-        next: "Jingle bells swing and jingle bells ring",
-    },
-    Carol {
-        song: "Rockin' Around the Christmas Tree",
-        prompt: "Rockin' around the Christmas tree",
-        next: "At the Christmas party hop",
-    },
-    Carol {
-        song: "The Twelve Days of Christmas",
-        prompt: "On the first day of Christmas, my true love sent to me",
-        next: "A partridge in a pear tree",
-    },
-    Carol {
-        song: "Joy to the World",
-        prompt: "Joy to the world, the Lord is come",
-        next: "Let earth receive her King",
-    },
-    Carol {
-        song: "Hark! The Herald Angels Sing",
-        prompt: "Hark! The herald angels sing",
-        next: "Glory to the newborn King",
-    },
-    Carol {
-        song: "It's the Most Wonderful Time of the Year",
-        prompt: "It's the most wonderful time of the year",
-        next: "With the kids jingle belling",
-    },
-    Carol {
-        song: "The Christmas Song",
-        prompt: "Chestnuts roasting on an open fire",
-        next: "Jack Frost nipping at your nose",
-    },
-    Carol {
-        song: "Last Christmas",
-        prompt: "Last Christmas, I gave you my heart",
-        next: "But the very next day, you gave it away",
-    },
-    Carol {
-        song: "Let It Snow!",
-        prompt: "Oh, the weather outside is frightful",
-        next: "But the fire is so delightful",
-    },
-    Carol {
-        song: "Winter Wonderland",
-        prompt: "Sleigh bells ring, are you listening?",
-        next: "In the lane, snow is glistening",
-    },
+    c!(
+        1,
+        "Dashing through the snow",
+        "In a one-horse open sleigh",
+        "Jingle Bells"
+    ),
+    c!(
+        2,
+        "Jingle bells, jingle bells",
+        "Jingle all the way",
+        "Jingle Bells"
+    ),
+    c!(
+        3,
+        "Rudolph the Red-Nosed Reindeer",
+        "Had a very shiny nose",
+        "Rudolph the Red-Nosed Reindeer"
+    ),
+    c!(
+        4,
+        "Silent night, holy night",
+        "All is calm, all is bright",
+        "Silent Night"
+    ),
+    c!(
+        5,
+        "We wish you a Merry Christmas",
+        "And a Happy New Year",
+        "We Wish You a Merry Christmas"
+    ),
+    c!(
+        6,
+        "Deck the halls with boughs of holly",
+        "Fa la la la la, la la la la",
+        "Deck the Halls"
+    ),
+    c!(
+        7,
+        "Frosty the Snowman",
+        "Was a jolly happy soul",
+        "Frosty the Snowman"
+    ),
+    c!(
+        8,
+        "You better watch out, you better not cry",
+        "You better not pout, I'm telling you why",
+        "Santa Claus Is Comin' to Town"
+    ),
+    c!(
+        9,
+        "I don't want a lot for Christmas",
+        "There is just one thing I need",
+        "All I Want for Christmas Is You"
+    ),
+    c!(
+        10,
+        "I'm dreaming of a white Christmas",
+        "Just like the ones I used to know",
+        "White Christmas"
+    ),
+    c!(
+        11,
+        "Jingle bell, jingle bell, jingle bell rock",
+        "Jingle bells swing and jingle bells ring",
+        "Jingle Bell Rock"
+    ),
+    c!(
+        12,
+        "Rockin' around the Christmas tree",
+        "At the Christmas party hop",
+        "Rockin' Around the Christmas Tree"
+    ),
+    c!(
+        13,
+        "On the first day of Christmas, my true love sent to me",
+        "A partridge in a pear tree",
+        "The Twelve Days of Christmas"
+    ),
+    c!(
+        14,
+        "Joy to the world, the Lord is come",
+        "Let earth receive her King",
+        "Joy to the World"
+    ),
+    c!(
+        15,
+        "Hark! The herald angels sing",
+        "Glory to the newborn King",
+        "Hark! The Herald Angels Sing"
+    ),
+    c!(
+        16,
+        "It's the most wonderful time of the year",
+        "With the kids jingle belling",
+        "It's the Most Wonderful Time of the Year"
+    ),
+    c!(
+        17,
+        "Chestnuts roasting on an open fire",
+        "Jack Frost nipping at your nose",
+        "The Christmas Song"
+    ),
+    c!(
+        18,
+        "Last Christmas, I gave you my heart",
+        "But the very next day, you gave it away",
+        "Last Christmas"
+    ),
+    c!(
+        19,
+        "Oh, the weather outside is frightful",
+        "But the fire is so delightful",
+        "Let It Snow!"
+    ),
+    c!(
+        20,
+        "Sleigh bells ring, are you listening?",
+        "In the lane, snow is glistening",
+        "Winter Wonderland"
+    ),
 ];
 
 /// Start a Finish the Carol round for `crowd` in `channel`, posting in `chat`.
@@ -186,7 +222,8 @@ async fn round(
     let post = serenity::CreateMessage::new().content(prompt_post(carol, within));
     chat.send_message(ctx, post).await?;
     let prompted = Utc::now();
-    play(&call, ANNOUNCEMENT.into()).await?;
+    play(&call, INTRO.into()).await?;
+    play(&call, carol.voice.into()).await?;
     tokio::time::sleep(within + TRANSCRIBE_GRACE).await;
     let end = Utc::now();
 
@@ -281,14 +318,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn announcement_mp3_decodes() {
+    async fn every_carol_and_intro_decodes() {
         use songbird::input::Input;
         use songbird::input::codecs::{get_codec_registry, get_probe};
 
-        let input = Input::from(ANNOUNCEMENT)
-            .make_playable_async(get_codec_registry(), get_probe())
-            .await
-            .expect("the announcement decodes");
-        assert!(input.is_playable());
+        for voice in CAROLS.iter().map(|c| c.voice).chain([INTRO]) {
+            let input = Input::from(voice)
+                .make_playable_async(get_codec_registry(), get_probe())
+                .await
+                .expect("decodes");
+            assert!(input.is_playable());
+        }
     }
 }

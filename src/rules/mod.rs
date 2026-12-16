@@ -129,9 +129,9 @@ pub enum Check {
     /// Once a day the bot posts a festive tree in `#grotto`; every participant must react to it
     /// with 🎄 within `within`. See [`grotto`].
     GrinchTax { within: Duration },
-    /// Every so often the bot drops the first line of a classic Christmas song in the grotto (or
-    /// the VC's chat if unset); every participant in the VC has `within` to sing or say the next
-    /// line out loud. See [`finish_carol`].
+    /// Every so often the bot speaks the first line of a classic Christmas song in the VC (and
+    /// drops it in the grotto, or the VC's chat if unset); every participant in the VC has
+    /// `within` to sing or say the next line out loud. See [`finish_carol`].
     FinishCarol { within: Duration },
     /// Every so often the bot picks one participant in the monitored VC and drops a Christmas
     /// category in the grotto (or the VC's chat if unset); they have `within` to name 3 distinct
