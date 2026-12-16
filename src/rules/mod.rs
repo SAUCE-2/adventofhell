@@ -1087,6 +1087,38 @@ pub async fn announce(ctx: &serenity::Context, data: &Data) -> Result<()> {
     Ok(())
 }
 
+/// Hand off any replaced rules to their original `#rules` messages (deleting any duplicate post)
+/// and edit every already-announced rule embed in place so wording or rule updates stay in sync.
+/// Runs once on startup before [`announce`].
+pub async fn sync_posts(ctx: &serenity::Context, data: &Data) -> Result<()> {
+    let today = data.today();
+    for g in data.db.guilds().await? {
+        let guild_id = GuildId::new(g as u64);
+        let Some(ch) = data.db.guild(guild_id.get()).await?.rules_channel_id else {
+            continue;
+        };
+        let channel = ChannelId::new(ch as u64);
+        for &(old_id, new_id) in list::REPLACED_RULES {
+            if let Some(dup_id) = data
+                .db
+                .handoff_rule_message(guild_id.get(), old_id, new_id)
+                .await?
+                && let Err(e) = channel
+                    .delete_message(ctx, serenity::MessageId::new(dup_id))
+                    .await
+            {
+                tracing::warn!(%guild_id, rule = new_id, "deleting duplicate rule post failed: {e}");
+            }
+        }
+        for rule in in_force(today) {
+            if let Err(e) = update_post(ctx, data, guild_id, rule).await {
+                tracing::warn!(%guild_id, rule = rule.id, "syncing rule post failed: {e:#}");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Edit a rule's post in the rules channel to show its current punishment. Returns false if it
 /// hasn't been posted yet (it'll show the punishment when it is) or the post is gone.
 pub async fn update_post(
@@ -1307,6 +1339,16 @@ mod tests {
                 !r.description.contains("  "),
                 "{} has a run of spaces",
                 r.id
+            );
+        }
+        for &(old_id, new_id) in list::REPLACED_RULES {
+            assert!(
+                !ids.contains(old_id),
+                "replaced rule {old_id} is still in RULES"
+            );
+            assert!(
+                ids.contains(new_id),
+                "replacement rule {new_id} is not in RULES"
             );
         }
     }

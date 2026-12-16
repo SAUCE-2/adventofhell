@@ -11,6 +11,10 @@ use std::time::Duration;
 use super::{Check, Rule, day};
 use crate::punish::{Kind, Punishment};
 
+/// Rules replaced by a newer rule that should reuse the old rule's `#rules` message in place:
+/// `(old_id, new_id)`.
+pub const REPLACED_RULES: &[(&str, &str)] = &[("festive-check-in", "unmute-ho-ho-ho")];
+
 pub const RULES: &[Rule] = &[
     Rule {
         id: "jingle-bells",

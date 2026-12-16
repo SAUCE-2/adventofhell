@@ -16,10 +16,16 @@ pub fn spawn_loops(ctx: serenity::Context, data: Data) {
         async move { punish::sweep(&c, &d).await }
     }));
     let (c, d) = (ctx.clone(), data.clone());
-    tokio::spawn(every(Duration::from_secs(60), move || {
-        let (c, d) = (c.clone(), d.clone());
-        async move { rules::announce(&c, &d).await }
-    }));
+    tokio::spawn(async move {
+        if let Err(e) = rules::sync_posts(&c, &d).await {
+            tracing::warn!("syncing rule posts failed: {e:#}");
+        }
+        every(Duration::from_secs(60), move || {
+            let (c, d) = (c.clone(), d.clone());
+            async move { rules::announce(&c, &d).await }
+        })
+        .await;
+    });
     let (c, d) = (ctx.clone(), data.clone());
     tokio::spawn(every(Duration::from_secs(60), move || {
         let (c, d) = (c.clone(), d.clone());
