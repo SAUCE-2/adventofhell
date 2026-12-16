@@ -204,18 +204,19 @@ pub const RULES: &[Rule] = &[
         },
     },
     Rule {
-        id: "festive-check-in",
-        name: "Festive check-in",
-        description: "Once a day I'll call for a **photo** of something specific in the grotto. \
-                  Everyone has **6 hours** to post a photo showing it there.",
+        id: "unmute-ho-ho-ho",
+        name: "Ho ho ho",
+        description: "Every time you unmute yourself in the VC, say **\"Ho ho ho\"** within 15 \
+                  seconds.",
         from: day(12),
         until: None,
         punishment: Punishment {
-            kind: Kind::Timeout,
-            secs: 5 * 60,
+            kind: Kind::Mute,
+            secs: 30,
         },
-        check: Check::PhotoCheckIn {
-            within: Duration::from_secs(6 * 60 * 60),
+        check: Check::SayOnUnmute {
+            within: Duration::from_secs(15),
+            what: "\"Ho ho ho\"",
         },
     },
     Rule {

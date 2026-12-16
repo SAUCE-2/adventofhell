@@ -83,6 +83,11 @@ async fn on_voice(
         punish::sync(ctx, data, guild_id, new.user_id).await?;
     }
     if old_ch == new.channel_id {
+        if let Some(ch) = new.channel_id
+            && is_self_unmute(old.map(|o| o.self_mute), new.self_mute, new.mute)
+        {
+            on_unmuted(ctx, data, guild_id, new, ch).await?;
+        }
         return Ok(()); // mute/deafen/stream toggles
     }
     if let Some(ch) = old_ch {
@@ -96,6 +101,32 @@ async fn on_voice(
     let monitored_participant = left?;
     if let Some(joined) = new.channel_id.filter(|&c| monitored_participant == Some(c)) {
         rules::on_join(ctx, data, guild_id, new.user_id, joined);
+    }
+    Ok(())
+}
+
+/// Whether a voice update in the same channel is the member unmuting themselves while able to
+/// speak (not server-muted).
+fn is_self_unmute(old_self_mute: Option<bool>, new_self_mute: bool, new_server_mute: bool) -> bool {
+    old_self_mute == Some(true) && !new_self_mute && !new_server_mute
+}
+
+async fn on_unmuted(
+    ctx: &serenity::Context,
+    data: &Data,
+    guild_id: GuildId,
+    new: &VoiceState,
+    channel: ChannelId,
+) -> Result<()> {
+    let Some(monitored) = data.db.guild(guild_id.get()).await?.voice_channel_id else {
+        return Ok(());
+    };
+    if channel.get() as i64 != monitored {
+        return Ok(());
+    }
+    let roles = new.member.as_ref().map(|m| m.roles.as_slice());
+    if is_participant(ctx, data, guild_id, new.user_id, roles).await? {
+        rules::on_unmute(ctx, data, guild_id, new.user_id, channel);
     }
     Ok(())
 }
@@ -121,4 +152,19 @@ async fn on_left(
         rules::on_leave(ctx, data, guild_id, new.user_id, monitored).await?;
     }
     Ok(Some(monitored))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_self_unmute_without_server_mute_counts() {
+        assert!(is_self_unmute(Some(true), false, false));
+        assert!(!is_self_unmute(None, false, false));
+        assert!(!is_self_unmute(Some(false), false, false));
+        assert!(!is_self_unmute(Some(false), true, false));
+        assert!(!is_self_unmute(Some(true), true, false));
+        assert!(!is_self_unmute(Some(true), false, true));
+    }
 }

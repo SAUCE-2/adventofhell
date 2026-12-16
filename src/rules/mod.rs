@@ -116,9 +116,13 @@ pub enum Check {
     /// Every so often the bot picks one participant in the monitored VC and gives them a word;
     /// they have `within` to drop a 2-line Christmas rhyme using it out loud. See [`elfs_rhyme`].
     ElfsRhyme { within: Duration },
-    /// Once a day the bot asks for a photo of something specific in `#grotto` within `within`,
-    /// judged by Jev on the image. See [`grotto`].
-    PhotoCheckIn { within: Duration },
+    /// On unmuting themselves in the monitored VC, a participant has `within` to say `what` out
+    /// loud. Jev is asked whether they did, from everything they said in that time.
+    SayOnUnmute {
+        within: Duration,
+        /// What they have to say, as Jev and the naughty list are told it, e.g. `"Ho ho ho"`.
+        what: &'static str,
+    },
     /// Once a week every participant must post a short Christmas wish, poem or haiku to Santa in
     /// `#grotto` before Sunday night, judged by Jev. See [`grotto`].
     DearSanta,
@@ -142,10 +146,7 @@ impl Check {
     pub fn punished_on_return(&self) -> bool {
         matches!(
             self,
-            Check::SayOnLeave { .. }
-                | Check::PhotoCheckIn { .. }
-                | Check::DearSanta
-                | Check::GrinchTax { .. }
+            Check::SayOnLeave { .. } | Check::DearSanta | Check::GrinchTax { .. }
         )
     }
 }
@@ -221,6 +222,9 @@ pub struct Watching {
     /// When each participant last joined the monitored VC, so a check for an earlier join is
     /// dropped when they've left and come back since.
     joined: DashMap<(GuildId, UserId), Instant>,
+    /// When each participant last unmuted themselves in the monitored VC, so a rapid mute/unmute
+    /// toggle supersedes the earlier check instead of double-checking.
+    unmuted: DashMap<(GuildId, UserId), Instant>,
     /// Today's round of each once-a-day rule (karaoke, the hot potato) per guild and rule id. See
     /// [`karaoke::due_today`].
     daily: DashMap<(GuildId, &'static str), Planned>,
@@ -312,10 +316,10 @@ fn eligible_periodic(
             | Check::NameThree { .. } => can_judge && crowd_len >= 1,
             Check::Mistletoe { .. } | Check::BoxingDay { .. } => can_judge && crowd_len >= 2,
             Check::SayOnJoin { .. }
+            | Check::SayOnUnmute { .. }
             | Check::Karaoke { .. }
             | Check::SayOnLeave { .. }
             | Check::HotPotato { .. }
-            | Check::PhotoCheckIn { .. }
             | Check::DearSanta
             | Check::GrinchTax { .. } => false,
         })
@@ -398,10 +402,10 @@ async fn start_periodic(
             sleigh_check::start(ctx, data, guild_id, channel, chat, &crowd, rule).await;
         }
         Check::SayOnJoin { .. }
+        | Check::SayOnUnmute { .. }
         | Check::Karaoke { .. }
         | Check::SayOnLeave { .. }
         | Check::HotPotato { .. }
-        | Check::PhotoCheckIn { .. }
         | Check::DearSanta
         | Check::GrinchTax { .. } => {
             data.rules.finish_round(guild_id, Instant::now());
@@ -499,53 +503,121 @@ pub fn on_join(
     if data.stt.is_none() || data.jev.is_none() {
         return; // can't hear or can't judge: nobody's punished for the bot's sake
     }
-    let joined = Instant::now();
-    data.rules.joined.insert((guild_id, user), joined);
+    let started = Instant::now();
+    data.rules.joined.insert((guild_id, user), started);
     for rule in in_force(data.today()) {
         let Check::SayOnJoin { within, what } = rule.check else {
             continue;
         };
-        let (ctx, data) = (ctx.clone(), data.clone());
-        tokio::spawn(async move {
-            let hears = || data.monitor.hearing_in(guild_id) == Some(channel);
-            let Some(at) = hearing_from(hears, CONNECT_LIMIT).await else {
-                tracing::warn!(%guild_id, %user, rule = rule.id, "not hearing the VC; not checked");
-                return;
-            };
-            if punished_now(&data, guild_id, user, rule).await {
-                return; // e.g. what they owed for leaving, started as they came back
-            }
-            tokio::time::sleep(within + TRANSCRIBE_GRACE).await;
-            let still_here = data.rules.joined.get(&(guild_id, user)).map(|j| *j) == Some(joined)
-                && in_channel(&ctx, guild_id, user) == Some(channel);
-            if !still_here {
-                return; // they left, and coming back starts again
-            }
-            if punished_now(&data, guild_id, user, rule).await {
-                return; // e.g. by another rule while they had to speak
-            }
-            let heard = at..at + within + TRANSCRIBE_GRACE;
-            let question = say_question(within, "after joining it", what);
-            let broke = format!(
-                "didn't say {what} within {}s of joining the VC",
-                within.as_secs()
-            );
-            let result = judge_said(
-                &ctx,
-                &data,
-                guild_id,
-                user,
-                rule,
-                heard,
-                question,
-                json!({}),
-                &broke,
-            );
-            if let Err(e) = result.await {
-                tracing::warn!(%guild_id, %user, rule = rule.id, "checking failed: {e:#}");
-            }
-        });
+        spawn_say_check(
+            ctx.clone(),
+            data.clone(),
+            guild_id,
+            user,
+            channel,
+            rule,
+            within,
+            what,
+            "after joining it",
+            "of joining the VC",
+            started,
+            move |d| d.rules.joined.get(&(guild_id, user)).map(|t| *t),
+        );
     }
+}
+
+/// A participant unmuted themselves in the monitored VC (`channel`): start every check that's
+/// about unmuting.
+pub fn on_unmute(
+    ctx: &serenity::Context,
+    data: &Data,
+    guild_id: GuildId,
+    user: UserId,
+    channel: ChannelId,
+) {
+    if data.stt.is_none() || data.jev.is_none() {
+        return; // can't hear or can't judge: nobody's punished for the bot's sake
+    }
+    let started = Instant::now();
+    data.rules.unmuted.insert((guild_id, user), started);
+    for rule in in_force(data.today()) {
+        let Check::SayOnUnmute { within, what } = rule.check else {
+            continue;
+        };
+        spawn_say_check(
+            ctx.clone(),
+            data.clone(),
+            guild_id,
+            user,
+            channel,
+            rule,
+            within,
+            what,
+            "after unmuting",
+            "of unmuting in the VC",
+            started,
+            move |d| d.rules.unmuted.get(&(guild_id, user)).map(|t| *t),
+        );
+    }
+}
+
+/// Wait `within` (once the bot can hear `channel`) and judge whether `user` said `what` in that
+/// window. Drops the check if they left the channel, were punished in the meantime, or `latest`
+/// moved past `started`.
+#[allow(clippy::too_many_arguments)]
+fn spawn_say_check(
+    ctx: serenity::Context,
+    data: Data,
+    guild_id: GuildId,
+    user: UserId,
+    channel: ChannelId,
+    rule: &'static Rule,
+    within: Duration,
+    what: &'static str,
+    question_when: &'static str,
+    broke_when: &'static str,
+    started: Instant,
+    latest: impl Fn(&Data) -> Option<Instant> + Send + 'static,
+) {
+    tokio::spawn(async move {
+        let hears = || data.monitor.hearing_in(guild_id) == Some(channel);
+        let Some(at) = hearing_from(hears, CONNECT_LIMIT).await else {
+            tracing::warn!(%guild_id, %user, rule = rule.id, "not hearing the VC; not checked");
+            return;
+        };
+        if punished_now(&data, guild_id, user, rule).await {
+            return; // e.g. what they owed for leaving, started as they came back
+        }
+        tokio::time::sleep(within + TRANSCRIBE_GRACE).await;
+        let still_here =
+            latest(&data) == Some(started) && in_channel(&ctx, guild_id, user) == Some(channel);
+        if !still_here {
+            return; // they left, or a newer join/unmute replaced this check
+        }
+        if punished_now(&data, guild_id, user, rule).await {
+            return; // e.g. by another rule while they had to speak
+        }
+        let heard = at..at + within + TRANSCRIBE_GRACE;
+        let question = say_question(within, question_when, what);
+        let broke = format!(
+            "didn't say {what} within {}s {broke_when}",
+            within.as_secs()
+        );
+        let result = judge_said(
+            &ctx,
+            &data,
+            guild_id,
+            user,
+            rule,
+            heard,
+            question,
+            json!({}),
+            &broke,
+        );
+        if let Err(e) = result.await {
+            tracing::warn!(%guild_id, %user, rule = rule.id, "checking failed: {e:#}");
+        }
+    });
 }
 
 /// Whether `user` has a penalty, so they may not be able to speak and `rule` isn't judged. If
@@ -1263,6 +1335,8 @@ mod tests {
         assert!(!rule(2, Some(3)).in_force(day(4)));
         assert_eq!(in_force(day(1)).next().map(|r| r.id), Some("jingle-bells"));
         assert_eq!(find("jingle-bells").unwrap().number(), 1);
+        assert_eq!(find("unmute-ho-ho-ho").unwrap().number(), 12);
+        assert!(find("festive-check-in").is_none());
         assert_eq!(
             find("silent-night").unwrap().sound("data/sounds"),
             std::path::Path::new("data/sounds").join("3.mp3")
@@ -1334,12 +1408,7 @@ mod tests {
             .collect();
         assert_eq!(
             waits,
-            [
-                "merry-christmas-goodbye",
-                "festive-check-in",
-                "dear-santa",
-                "grinchs-tax",
-            ]
+            ["merry-christmas-goodbye", "dear-santa", "grinchs-tax"]
         );
     }
 
@@ -1356,6 +1425,7 @@ mod tests {
         for (when, what) in [
             ("after joining it", "\"Hi\""),
             ("before leaving it", "\"Bye\""),
+            ("after unmuting", "\"Ho ho ho\""),
         ] {
             let q = say_question(Duration::from_secs(30), when, what);
             let q = serde_json::to_value(q).unwrap();
