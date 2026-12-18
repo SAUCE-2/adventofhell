@@ -12,7 +12,7 @@ for the end-of-month Wrapped and awards.
 
 ## Rules
 
-Rules live in code, in [`src/rules/list.rs`](src/rules/list.rs) (see [CLAUDE.md](CLAUDE.md) for how
+Rules live in code, in [`src/rules/list.rs`](src/rules/list.rs) (see [AGENTS.md](AGENTS.md) for how
 to add one). Each is posted in the rules channel on its first day. Periodic VC rules share one
 timer per server: every 30–90 minutes while participants are in VC, one eligible periodic rule is
 picked at random, so adding more rules adds variety without spamming.

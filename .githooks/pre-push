@@ -1,0 +1,12 @@
+#!/bin/sh
+# Opt in with: git config core.hooksPath .githooks
+# Block direct pushes to main; always push to a branch and open a pull request.
+
+while read -r _local_ref _local_oid remote_ref _remote_oid; do
+    if [ "$remote_ref" = "refs/heads/main" ]; then
+        echo "error: direct pushes to refs/heads/main are blocked; push to a branch and open a pull request." >&2
+        exit 1
+    fi
+done
+
+exit 0
